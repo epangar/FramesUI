@@ -692,5 +692,25 @@
       "PCTextEncode",
       "PCTextEncodeWithRange"
     ]
+  },
+  {
+    "id": "comfyui-krea2edit",
+    "repo": "lbouaraba/comfyui-krea2edit",
+    "commit": "13ef60f20828949becada815d3cbc371eb5ccaab",
+    "date": "2026-10-16",
+    "license": "Apache-2.0",
+    "title": "Krea 2 Edit",
+    "description": "Edits a photo from a written instruction with the Krea 2 model: the model sees the photo and keeps the person or the scene.",
+    "notes": [
+      "It needs the Krea 2 model and the author's edit LoRA, which are not included. In Models, use \"Add a model by link\". Their licence is Krea's own: read it before commercial use.",
+      "Use the two nodes together. With the ordinary text node, the model does not see the photo and the result gets worse.",
+      "Connect vae, source_image and target_latent too when the photo and the result have different sizes. Without them the photo is cropped."
+    ],
+    "bytes": 124624,
+    "digest": "sha256:b382a0bb6ae12852192b6d3a0b65de617b4ada43495355804c4772f0543bb5c3",
+    "nodes": [
+      "Krea2EditGroundedEncode",
+      "Krea2EditModelPatch"
+    ]
   }
 ]

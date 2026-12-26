@@ -34,6 +34,8 @@ const EASY = 'ComfyUI-InpaintEasy'
 const easy = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === EASY))
 const PROMPT = 'comfyui-prompt-control'
 const prompter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === PROMPT))
+const KREA = 'comfyui-krea2edit'
+const krea = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === KREA))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -544,14 +546,16 @@ try {
   // A Prompt Control: o que muda no meio da geração, lido nas instruções que vão ao modelo. O leitor de texto é um CLIP-L em zeros,
   // feito na hora e rodando no processador: o que se confere são os trechos e as marcas, não o que ele entendeu.
   const promptRow = `document.getElementById('ext-${PROMPT}')`
-  /** Um .safetensors com estas camadas, todas em zero (o disco não grava os zeros). @param {string} file @param {[string, ...number[]][]} layers */
-  const blankModel = (file, layers) => {
+  /** Um .safetensors com estas camadas: em zero (o disco não grava os zeros) ou, com `dice`, com números sorteados sempre iguais. @param {string} file @param {[string, ...number[]][]} layers @param {boolean} [dice] */
+  const blankModel = (file, layers, dice) => {
     let at = 0
-    const head = Object.fromEntries(layers.map(([k, ...shape]) => [k, { dtype: 'F16', shape, data_offsets: [at, (at += shape.reduce((a, b) => a * b, 2))] }]))
+    const head = Object.fromEntries(layers.map(([k, ...shape]) => [k, { dtype: dice ? 'F32' : 'F16', shape, data_offsets: [at, (at += shape.reduce((a, b) => a * b, dice ? 4 : 2))] }]))
     const json = Buffer.from(JSON.stringify(head)), size = Buffer.alloc(8)
     size.writeBigUInt64LE(BigInt(json.length))
     mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(file, Buffer.concat([size, json]))
+    let seed = 7
+    const values = new Float32Array(dice ? at / 4 : 0).map(() => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - 0.5) / 5)
+    writeFileSync(file, Buffer.concat([size, json, Buffer.from(values.buffer)]))
     truncateSync(file, 8 + json.length + at)
   }
   const pair = (/** @type {string} */ k, /** @type {number[]} */ ...shape) => /** @type {[string, ...number[]][]} */ ([[`${k}.weight`, ...shape], [`${k}.bias`, shape[0]]])
@@ -611,7 +615,56 @@ try {
   console.log(`Prompt Control: ${prompter.nodes.length} nós, os da lista; bibliotecas iguais; texto que muda na metade, região, área e LoRA programada chegam às instruções; as notas valem; no editor, 9 nós e 8 ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dez.
+  // A Krea 2 Edit: um Krea 2 em miniatura (um bloco, pesos sorteados) e um CLIP-G em zeros. A imagem não quer dizer nada; o que se confere
+  // é que a foto de origem e cada ajuste chegam ao modelo e mudam o que ele faz.
+  await openList()
+  const kreaRow = `document.getElementById('ext-${KREA}')`
+  const [F, T] = [128, 320]
+  const block = (/** @type {string} */ k, /** @type {number} */ f, /** @type {number} */ headSize) => {
+    const wide = 128 * Math.ceil((Math.floor((2 * f) / 3) * 4) / 128)
+    return /** @type {[string, ...number[]][]} */ ([[`${k}.prenorm.scale`, f], [`${k}.postnorm.scale`, f], ...['wq', 'wk', 'wv', 'gate', 'wo'].map(n => [`${k}.attn.${n}.weight`, f, f]), [`${k}.attn.qknorm.qnorm.scale`, headSize], [`${k}.attn.qknorm.knorm.scale`, headSize], [`${k}.mlp.gate.weight`, wide, f], [`${k}.mlp.up.weight`, wide, f], [`${k}.mlp.down.weight`, f, wide]])
+  }
+  blankModel(path.join(data, 'models', 'diffusion_models', 'prova-krea.safetensors'), [
+    ...pair('first', F, 64), ['blocks.0.mod.lin', 6 * F], ...block('blocks.0', F, 128), ...pair('tmlp.0', F, 256), ...pair('tmlp.2', F, F), ...pair('tproj.1', F * 6, F),
+    ...[0, 1].flatMap(n => [...block(`txtfusion.layerwise_blocks.${n}`, T, 16), ...block(`txtfusion.refiner_blocks.${n}`, T, 16)]), ['txtfusion.projector.weight', 1, 4],
+    ['txtmlp.0.scale', T], ...pair('txtmlp.1', F, T), ...pair('txtmlp.3', F, F), ['last.norm.scale', F], ...pair('last.linear', 64, F), ['last.modulation.lin', 2, F],
+  ], true)
+  blankModel(path.join(data, 'models', 'text_encoders', 'prova-g.safetensors'), [
+    ['text_model.embeddings.token_embedding.weight', 49408, 1280], ['text_model.embeddings.position_embedding.weight', 77, 1280], ...pair('text_model.final_layer_norm', 1280), ['text_projection.weight', 1280, 1280],
+    ...Array.from({ length: 32 }, (_, n) => `text_model.encoder.layers.${n}`).flatMap(k => [...pair(`${k}.layer_norm1`, 1280), ...pair(`${k}.layer_norm2`, 1280), ...['q', 'k', 'v', 'out'].flatMap(a => pair(`${k}.self_attn.${a}_proj`, 1280, 1280)), ...pair(`${k}.mlp.fc1`, 5120, 1280), ...pair(`${k}.mlp.fc2`, 1280, 5120)]),
+  ])
+  await press(kreaRow, 'Instalar')
+  await waitFor('aviso', `!!${kreaRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${kreaRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, kreaRow)
+  await js(`${kreaRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-21-krea')
+  fail(JSON.stringify(await nodesOf(KREA)) === JSON.stringify([...krea.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Krea 2 Edit não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(KREA)}`)
+  const sampled = (/** @type {string} */ model, /** @type {number} */ seed) => ({ class_type: 'KSampler', inputs: { model: [model, 0], seed, steps: 2, cfg: 1, sampler_name: 'euler', scheduler: 'simple', positive: ['e', 0], negative: ['e', 0], latent_image: ['z', 0], denoise: 1 } })
+  /** O mesmo pedido e a mesma seed, sem o nó e com ele de vários jeitos. @type {Record<string, Record<string, unknown> | null>} */
+  const ways = { sem: null, foto1: { source_latent: ['p1', 0] }, foto2: { source_latent: ['p2', 0] }, forte: { source_latent: ['p1', 0], ref_boost: 20 }, aoLado: { source_latent: ['p1', 0], ref_position: 'beside (right of target)' }, duas: { source_latent: ['p1', 0], source_latent_b: ['p2', 0] } }
+  const edited = await run({
+    u: { class_type: 'UNETLoader', inputs: { unet_name: 'prova-krea.safetensors', weight_dtype: 'default' } }, c: { class_type: 'CLIPLoader', inputs: { clip_name: 'prova-g.safetensors', type: 'stable_diffusion', device: 'cpu' } },
+    e: { class_type: 'Krea2EditGroundedEncode', inputs: { clip: ['c', 0], prompt: 'make it red' } }, z: { class_type: 'EmptySD3LatentImage', inputs: { width: 128, height: 128, batch_size: 1 } }, p1: sampled('u', 1), p2: sampled('u', 2),
+    ...Object.fromEntries(Object.entries(ways).flatMap(([k, inputs]) => [...(inputs ? [[`${k}M`, { class_type: 'Krea2EditModelPatch', inputs: { model: ['u', 0], ...inputs } }]] : []), [`${k}K`, sampled(inputs ? `${k}M` : 'u', 9)], [`${k}0`, see(`${k}K`)]])),
+  })
+  const results = Object.keys(ways).map(k => String(edited.texts?.[`${k}0`]?.[0]))
+  fail(edited.ok && results.every(t => t.includes('tensor(') && !t.includes('nan')) && new Set(results).size === results.length, `A Krea 2 Edit não rodou, ou um ajuste não mudou nada: ${JSON.stringify(edited).slice(0, 900)}`)
+  // O fluxo do autor, como ele vem no pacote, abre no editor com tudo ligado.
+  const theirs = readFileSync(path.join(data, 'custom_nodes', KREA, 'workflows', 'krea2_identity_edit.json'), 'utf8')
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
+  await waitFor('editor', '!!document.querySelector(".flow")', 60)
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(theirs)}], 'krea.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+  await waitFor('o fluxo da Krea 2 Edit no editor', '[...document.querySelectorAll(".react-flow__node")].filter(n => /Krea2 Edit|negative \\(leave empty/.test(n.innerText)).length === 3', 20)
+  await sleep(800)
+  const [links, wanted] = [await js('document.querySelectorAll(".react-flow__edge").length'), JSON.parse(theirs).links.length]
+  fail(links === wanted, `O editor perdeu ligações do fluxo da Krea 2 Edit: ${links} de ${wanted}`)
+  await shot('packs-22-krea-editor')
+  console.log(`Krea 2 Edit: ${krea.nodes.length} nós, os da lista; bibliotecas iguais; duas fotos, força, posição e duas juntas mudam o resultado; o fluxo do autor abre com as ${links} ligações`)
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das onze.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -620,7 +673,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -630,6 +683,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(kreaRow, 'Remover')
+  await waitFor('aviso de remover', `!!${kreaRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${kreaRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, kreaRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', KREA)) && pip('freeze') === freezeBefore && !(await nodesOf(KREA)).length && (await nodesOf(PROMPT)).length === prompter.nodes.length, 'Remover a Krea 2 Edit mexeu em mais do que ela.')
 
   await press(promptRow, 'Remover')
   await waitFor('aviso de remover', `!!${promptRow}.querySelector('.ext-confirm')`, 5)
