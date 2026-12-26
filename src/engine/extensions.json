@@ -840,5 +840,23 @@
       "ICLightApplyMaskGrey",
       "VAEEncodeArgMax"
     ]
+  },
+  {
+    "id": "ComfyUI_SigmoidOffsetScheduler",
+    "repo": "silveroxides/ComfyUI_SigmoidOffsetScheduler",
+    "commit": "cbc274e54eb9229f16c60e8c30058135140931c2",
+    "date": "2026-05-13",
+    "license": "MIT",
+    "title": "Sigmoid Offset Scheduler",
+    "description": "Adds sigmoid_offset, another way to spread the steps of an image: more of them at the start and at the end, fewer in the middle. Made for the Chroma model.",
+    "notes": [
+      "It is added to the scheduler list of every KSampler too. With the extension off, workflows that use it stop until you choose another scheduler.",
+      "In its node, keep square_k above 0: with 0 there are no steps at all. High values repeat steps, and the image takes fewer than you asked for."
+    ],
+    "bytes": 9597,
+    "digest": "sha256:afe2aaad457bcfbb2fabcb2d53f124c285199ea4574ccb15888a841de6145a2e",
+    "nodes": [
+      "SigmoidOffsetScheduler"
+    ]
   }
 ]

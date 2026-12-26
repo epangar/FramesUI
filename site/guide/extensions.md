@@ -32,6 +32,7 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Adaptive Guidance** | Makes images faster by turning CFG off once it hardly changes the image any more. For models that use a negative prompt, such as SDXL |
 | **Krea 2 Style Transfer** | Makes a new Krea 2 image in the style of one or two photos, without training a LoRA. The model is downloaded apart |
 | **IC-Light Native** | Relights a cut-out subject with Stable Diffusion 1.5, from a text, a light map or another photo. The model is downloaded apart |
+| **Sigmoid Offset Scheduler** | One more way to spread the steps of an image, made for the Chroma model. It also joins the scheduler list of every KSampler |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
 
