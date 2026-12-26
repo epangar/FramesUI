@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Imagem e vídeo com IA no seu computador.</b><br>
-  Sem nuvem, sem assinatura e sem fila de servidor: a sua placa de vídeo faz o trabalho.
+  Local por padrão, sem assinatura e sem fila de servidor: a sua placa de vídeo faz o trabalho.
 </p>
 
 <p align="center">
