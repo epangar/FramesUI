@@ -45,8 +45,11 @@ if (existsSync(path.join(models, FILM))) {
 const FIRST = 'Frames_prova_1.mp4'
 copyFileSync('src/renderer/assets/vitrine/chuva.mp4', path.join(out, FIRST))
 const original = readFileSync(path.join(out, FIRST))
+const MOVIE = 'Frames_prova_filme.mp4'
+copyFileSync(path.join(out, FIRST), path.join(out, MOVIE))
 const head = /** @type {NonNullable<ReturnType<typeof mp4Info>>} */ (mp4Info(original))
-writeFileSync(historyFile, JSON.stringify([{ kind: 'video', file: FIRST, prompt: 'mulher na chuva', seed: 1, steps: 0, cfg: 0, width: head.width, height: head.height, duration: head.seconds, model: 'LTX-2.3', seconds: 5, at: Date.now() }]))
+const entry = { kind: 'video', prompt: 'mulher na chuva', seed: 1, steps: 0, cfg: 0, width: head.width, height: head.height, duration: head.seconds, model: 'LTX-2.3', seconds: 5, at: Date.now() }
+writeFileSync(historyFile, JSON.stringify([{ ...entry, file: FIRST }, { ...entry, file: MOVIE, director: 'prova' }]))
 Object.assign(process.env, { FRAMES_HOME: home, FRAMES_ENGINE: kind })
 const history = () => JSON.parse(readFileSync(historyFile, 'utf8'))
 
@@ -157,6 +160,11 @@ try {
     console.log(`fluido: ${head.frames} -> ${info.frames} quadros, ${info.picture.toFixed(2)} s`)
   }
   fail(readFileSync(path.join(out, FIRST)).equals(original), 'O original mudou.')
+
+  // O filme montado do Studio tem cortes: sem o atalho, e o menu continua com o resto.
+  await open(MOVIE)
+  const items = await js(`[...document.querySelectorAll('#result-more button')].map(b => b.textContent.trim())`)
+  fail(items.includes('Salvar último quadro') && !items.includes('Movimento mais fluido'), `O filme montado não deveria ter o atalho: ${items}`)
 
   console.log(`APROVADO: ${only ? '' : 'último quadro, Estender e '}Movimento mais fluido${film ? '' : ' (só a tela: sem o modelo, nada foi gerado)'}.${only ? '' : ' Olhar as folhas .verify/extend-1.png e extend-2.png.'}`)
 } finally {

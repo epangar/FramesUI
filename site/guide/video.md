@@ -50,7 +50,7 @@ The new part is made with Wan 2.2 5B, whatever made the first one, and has no so
 2. The first time, click **Download all** (69 MB).
 3. Click **Generate video**. A frame is made between every two, so the video has twice as many per second, the same length and its sound. The original stays.
 
-The new frames are guesses between two real ones: fast motion can look smeared. The engine opens every frame in your PC's memory, so FramesUI tells you when a video is too long for it.
+The new frames are guesses between two real ones: fast motion can look smeared. In a video with cuts, the frame made at each cut mixes the two scenes for an instant, so the finished films of **Studio** do not have this action: use it on each shot instead. The engine opens every frame in your PC's memory, so FramesUI tells you when a video is too long for it.
 
 ## Continue from the last frame
 

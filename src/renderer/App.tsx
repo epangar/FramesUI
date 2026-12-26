@@ -3400,7 +3400,8 @@ export function App() {
                             still && current.width > 0 && refs.length < MAX_REFS && { label: tr('Use as reference'), icon: icons.refs, act: () => useAsRef(current) },
                             still && { label: tr('Use as first frame'), icon: icons.video, act: () => void useAsStart(current) },
                             current.kind === 'video' && videoStatus?.ready && { label: tr('Extend'), icon: icons.plus, act: () => openMenu('extend', moreButton.current) },
-                            current.kind === 'video' && { label: tr('Smoother motion'), icon: icons.video, act: () => void smoothVideo(current) },
+                            // Não no filme montado do Studio: o motor não vê os cortes, e o quadro criado em cada um mistura as duas cenas.
+                            current.kind === 'video' && !(current.director && current.shot === undefined) && { label: tr('Smoother motion'), icon: icons.video, act: () => void smoothVideo(current) },
                             current.kind === 'video' && { label: tr('Save last frame'), icon: icons.image, act: () => void saveLastFrame(current) },
                             guideShown && still && current.width > 0 && { label: tr('Use as guide'), icon: icons.guide, act: () => useAsGuide(current) },
                             !current.tool && { label: tr('Use settings'), icon: icons.seed, act: () => useSettings(current) },
