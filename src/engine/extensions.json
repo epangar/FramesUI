@@ -543,5 +543,26 @@
       "Int-🔬",
       "String-🔬"
     ]
+  },
+  {
+    "id": "ComfyUI-Image-Selector",
+    "repo": "SLAPaper/ComfyUI-Image-Selector",
+    "commit": "058846b177626a226590d355a342ae8f364591ac",
+    "date": "2025-03-16",
+    "license": "Apache-2.0",
+    "title": "Image Selector",
+    "description": "Picks some of the images in a batch, by number, and passes only those on. It also repeats a batch.",
+    "notes": [
+      "Counting starts at 1, and a range leaves out its end: 1:3 is images 1 and 2. If no number matches, every image passes.",
+      "LatentSelector and LatentDuplicator drop the latent's mask: add the mask after them."
+    ],
+    "bytes": 26120,
+    "digest": "sha256:6fe4e68ba54f3a361d2e4cc817ade269104056a241209659fd70a75d16257253",
+    "nodes": [
+      "ImageDuplicator",
+      "ImageSelector",
+      "LatentDuplicator",
+      "LatentSelector"
+    ]
   }
 ]
