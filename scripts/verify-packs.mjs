@@ -1128,7 +1128,7 @@ try {
     fail(nums('todos')[4] >= 0.875 && nums('todos')[4] < 0.88 && nums('todos')[5] < 0.875, `A troca de modelo não caiu no passo pedido: ${nums('todos')}`)
     fail(nums('zero').length === 11 && nums('zero').every(v => v === 0), `Com o Stable Diffusion 1.5 os passos não são mais zero, e a nota do cartão ficou velha: ${nums('zero')}`)
     const lost = await run({ ...flow, w: moe({ boundary: 0.999 }), x0: see('w') })
-    fail(!lost.ok && /Could not find shift/.test(String(lost.error)), `A fronteira sem resposta não para mais com o erro do cartão: ${JSON.stringify(lost).slice(0, 300)}`)
+    fail(!lost.ok && /Could not find shift/.test(String(lost.message)), `A fronteira sem resposta não para mais com o erro do cartão: ${JSON.stringify(lost).slice(0, 300)}`)
     // No editor, o fluxo do autor de imagem para vídeo.
     const file = readFileSync(path.join(data, 'custom_nodes', MOE, 'examples', 'ksampler_I2V.json')).toString('base64')
     await js('document.querySelectorAll(".top .tabs button")[2].click()')
