@@ -810,12 +810,12 @@ try {
     const two = await run({ ...base, i: node('EmptyImage', { width: 500, height: 500, batch_size: 2, color: 255 }), x: fine(), x0: see('x') })
     fail(!two.ok, 'Duas fotos num nó só rodaram: a nota do cartão ficou velha.')
     const example = JSON.parse(readFileSync(path.join(data, 'custom_nodes', REDUX, 'advanced_workflow.json'), 'utf8'))
-    // O PrimitiveNode vira o valor do campo, e a ligação dele some junto.
+    // O PrimitiveNode vira o valor do campo, e a ligação dele some junto. A moldura de grupo também é um .react-flow__node.
     const plain = new Set(example.nodes.filter((/** @type {{ type: string }} */ n) => n.type !== 'PrimitiveNode').map((/** @type {{ id: number }} */ n) => n.id))
     await js('document.querySelectorAll(".top .tabs button")[2].click()')
     await waitFor('editor', '!!document.querySelector(".flow")', 60)
     await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(example))}], 'redux.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
-    await waitFor('o fluxo da Advanced Redux Control no editor', `document.querySelectorAll('.react-flow__node').length === ${plain.size}`, 20)
+    await waitFor('o fluxo da Advanced Redux Control no editor', `document.querySelectorAll('.react-flow__node-frames').length === ${plain.size}`, 20)
     await sleep(800)
     const [has, due] = [await js('document.querySelectorAll(".react-flow__edge").length'), example.links.filter((/** @type {number[]} */ l) => plain.has(l[1])).length]
     fail(has === due, `O editor perdeu ligações do fluxo da Advanced Redux Control: ${has} de ${due}`)
