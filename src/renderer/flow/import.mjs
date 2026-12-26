@@ -263,7 +263,8 @@ function simplify(nodes, links, catalog, warnings) {
   let notes = 0
   let controls = 0
   let stops = 0
-  for (const node of [...nodes]) {
+  // Os PrimitiveNode primeiro: o valor deles precisa estar no nó de destino antes de ele virar outro.
+  for (const node of [...nodes].sort((a, b) => Number(b.type === 'PrimitiveNode') - Number(a.type === 'PrimitiveNode'))) {
     const drop = () => {
       nodes = nodes.filter(n => n !== node)
       links = links.filter(l => l.origin_id !== node.id && l.target_id !== node.id)

@@ -455,6 +455,15 @@ test('mxToolkit sem a extensão: Seed, sliders, Stop e Reroute viram o que o mot
   assert.deepEqual(['3', '3~2', '5', '6', '7'].map(id => flow.nodes.find(n => n.id === id).title), ['Tamanho (X)', 'Tamanho (Y)', 'Seed', 'Guidance', undefined])
   assert.equal(flow.nodes.some(n => n.random), false, 'a seed dela só muda no clique')
   assert.deepEqual(importFlow(wf(4), catalog).warnings, [], 'pulado, o Stop não parava')
+  // Um PrimitiveNode que escolhe o decimal vale igual antes ou depois do slider no arquivo.
+  for (const add of ['push', 'unshift']) {
+    const fed = wf()
+    Object.assign(fed.nodes.find(n => n.id === 6), { inputs: [{ name: 'isfloatX' }], widgets_values: [3, 3.5, 0] })
+    fed.nodes[add]({ id: 20, type: 'PrimitiveNode', pos: [0, 0], outputs: [{ name: 'INT', type: 'INT' }], widgets_values: [1, 'fixed'] })
+    fed.links.push([16, 20, 0, 6, 0, 'INT'])
+    const got = importFlow(fed, catalog)
+    assert.deepEqual([got.nodes.find(n => n.id === '6')].map(n => [n.type, n.values.value]), [['PrimitiveFloat', 3.5]], add)
+  }
   // Exportar e abrir de novo dá os mesmos valores.
   const back = importFlow(JSON.parse(JSON.stringify(toWorkflow(flow.nodes, flow.edges, [], catalog))), catalog)
   const again = toPrompt(back.nodes, back.edges, catalog)
