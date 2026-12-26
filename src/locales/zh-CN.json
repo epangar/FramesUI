@@ -217,6 +217,7 @@
   "The result shows up here after you run.": "运行后，结果会显示在这里。",
   "Use as first frame": "用作首帧",
   "Save last frame": "保存末帧",
+  "Smoother motion": "让动作更流畅",
   "Extend": "延长",
   "Enlarges the video by recreating the detail": "重建细节，放大视频",
   "This video is already too large to upscale.": "这个视频已经太大，无法再放大。",
