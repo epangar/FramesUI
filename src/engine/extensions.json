@@ -880,5 +880,24 @@
       "BNK_CutoffRegionsToConditioning_ADV",
       "BNK_CutoffSetRegions"
     ]
+  },
+  {
+    "id": "ComfyUI-WanMoEScheduler",
+    "repo": "cmeka/ComfyUI-WanMoEScheduler",
+    "commit": "a2d601ad360cd6c0fdfd7cbd118d4bfa9d40ed0a",
+    "date": "2025-11-04",
+    "license": "MIT",
+    "title": "Wan MoE Scheduler",
+    "description": "For Wan 2.2: finds the shift that makes the change from the high noise model to the low noise one fall on the step you choose.",
+    "notes": [
+      "Connect its shift to both ModelSamplingSD3 nodes, or its sigmas to the samplers. The boundary is 0.875 for text to video and 0.9 for image to video.",
+      "Only for models that work with shift, such as Wan. With Stable Diffusion 1.5 or SDXL, every step comes out as zero, without a warning.",
+      "Some combinations have no answer, such as a boundary close to 1: it stops with the error \"Could not find shift\"."
+    ],
+    "bytes": 384270,
+    "digest": "sha256:e9db67ae09cf42264d21a9420523279a62bfc56e417178511784d17d2662ceeb",
+    "nodes": [
+      "WanMoEScheduler"
+    ]
   }
 ]

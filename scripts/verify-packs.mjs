@@ -52,6 +52,8 @@ const CURVE = 'ComfyUI_SigmoidOffsetScheduler'
 const curver = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CURVE))
 const CUTOFF = 'ComfyUI_Cutoff'
 const cutter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CUTOFF))
+const MOE = 'ComfyUI-WanMoEScheduler'
+const shifter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === MOE))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -1097,7 +1099,51 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezenove.
+  // A Wan MoE Scheduler: o shift que ela acha, posto no nó do motor, tem de dar os mesmos passos, com a troca de modelo no passo pedido.
+  await openList()
+  const moeRow = `document.getElementById('ext-${MOE}')`
+  await press(moeRow, 'Instalar')
+  await waitFor('aviso', `!!${moeRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${moeRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, moeRow)
+  await js(`${moeRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-39-troca')
+  fail(JSON.stringify(await nodesOf(MOE)) === JSON.stringify(shifter.nodes) && pip('freeze') === freezeBefore, `Os nós da Wan MoE Scheduler não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(MOE)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const flow = { u: node('UNETLoader', { unet_name: 'prova-krea.safetensors', weight_dtype: 'default' }), m: node('ModelSamplingSD3', { model: ['u', 0], shift: 5 }) }
+    const moe = (/** @type {Record<string, unknown>} */ more = {}) => node('WanMoEScheduler', { model: ['m', 0], scheduler: 'simple', steps_high: 4, steps_low: 6, boundary: 0.875, interval: 0.01, denoise: 1, ...more })
+    const got = await run({
+      ...flow, w: moe(), shift0: see('w'), todos0: see('w', 4), alto0: see('w', 5), baixo0: see('w', 6),
+      n: node('ModelSamplingSD3', { model: ['u', 0], shift: ['w', 0] }), s: node('BasicScheduler', { model: ['n', 0], scheduler: 'simple', steps: ['w', 1], denoise: 1 }), motor0: see('s'),
+      p: node('SplitSigmas', { sigmas: ['s', 0], step: ['w', 2] }), motorAlto0: see('p', 0), motorBaixo0: see('p', 1),
+      velho: node('BasicScheduler', { model: ['m', 0], scheduler: 'simple', steps: 10, denoise: 1 }), velho0: see('velho'),
+      d: node('UNETLoader', { unet_name: 'prova-sd15.safetensors', weight_dtype: 'default' }), z: moe({ model: ['d', 0] }), zero0: see('z', 4),
+    })
+    /** @param {string} k */
+    const nums = k => (String(got.texts?.[`${k}0`]?.[0]).match(/\d+\.\d*(?:e[+-]\d+)?/g) ?? []).map(Number)
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && nums('todos').length === 11 && nums('alto').length === 5 && nums('baixo').length === 7, `A Wan MoE Scheduler não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(['todos:motor', 'alto:motorAlto', 'baixo:motorBaixo'].every(p => JSON.stringify(nums(p.split(':')[0])) === JSON.stringify(nums(p.split(':')[1]))) && JSON.stringify(nums('todos')) !== JSON.stringify(nums('velho')), 'O shift da Wan MoE Scheduler não dá no motor os mesmos passos que ela.')
+    fail(nums('todos')[4] >= 0.875 && nums('todos')[4] < 0.88 && nums('todos')[5] < 0.875, `A troca de modelo não caiu no passo pedido: ${nums('todos')}`)
+    fail(nums('zero').length === 11 && nums('zero').every(v => v === 0), `Com o Stable Diffusion 1.5 os passos não são mais zero, e a nota do cartão ficou velha: ${nums('zero')}`)
+    const lost = await run({ ...flow, w: moe({ boundary: 0.999 }), x0: see('w') })
+    fail(!lost.ok && /Could not find shift/.test(String(lost.error)), `A fronteira sem resposta não para mais com o erro do cartão: ${JSON.stringify(lost).slice(0, 300)}`)
+    // No editor, o fluxo do autor de imagem para vídeo.
+    const file = readFileSync(path.join(data, 'custom_nodes', MOE, 'examples', 'ksampler_I2V.json')).toString('base64')
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob('${file}'), c => c.charCodeAt(0))], 'troca.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Wan MoE Scheduler no editor', `/WanMoEScheduler/.test(document.querySelector('.flow').innerText)`, 20)
+    await sleep(800)
+    const has = await js('[document.querySelectorAll(".react-flow__node-frames").length, document.querySelectorAll(".react-flow__edge").length]')
+    fail(String(has) === '18,27', `O editor perdeu nós ou ligações do fluxo da Wan MoE Scheduler: ${has}, e são 18 e 27`)
+    await shot('packs-40-troca-editor')
+    console.log(`Wan MoE Scheduler: ${shifter.nodes.length} nó, o da lista; bibliotecas iguais; shift ${nums('shift')[0]}, com os mesmos passos no motor e a troca no passo pedido (${nums('todos')[4]}); os limites são os que o cartão diz; o fluxo do autor abre com os ${has[0]} nós e as ${has[1]} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das vinte.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -1106,7 +1152,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}, ${cutoffRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}, ${cutoffRow}, ${moeRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -1116,6 +1162,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(moeRow, 'Remover')
+  await waitFor('aviso de remover', `!!${moeRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${moeRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, moeRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', MOE)) && pip('freeze') === freezeBefore && !(await nodesOf(MOE)).length && (await nodesOf(CUTOFF)).length === cutter.nodes.length, 'Remover a Wan MoE Scheduler mexeu em mais do que ela.')
 
   await press(cutoffRow, 'Remover')
   await waitFor('aviso de remover', `!!${cutoffRow}.querySelector('.ext-confirm')`, 5)
