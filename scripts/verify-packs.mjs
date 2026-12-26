@@ -42,6 +42,8 @@ const OSTRIS = 'ComfyUI-Krea2-Ostris-Edit'
 const ostris = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === OSTRIS))
 const REDUX = 'ComfyUI_AdvancedRefluxControl'
 const redux = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === REDUX))
+const GUIDE = 'ComfyUI-Adaptive-Guidance'
+const guide = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === GUIDE))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -824,7 +826,65 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das quatorze.
+  // A Adaptive Guidance, na mesma Krea 2 em miniatura. Ela não lê texto (os pesos do leitor são zero), então o pedido e o negativo são duas
+  // fotos de referência. O gabarito é o guia do motor: com limiar 1, igual a ele; com limiar baixo, igual a tirar a CFG depois do primeiro passo.
+  await openList()
+  const guideRow = `document.getElementById('ext-${GUIDE}')`
+  await press(guideRow, 'Instalar')
+  await waitFor('aviso', `!!${guideRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${guideRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, guideRow)
+  await js(`${guideRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-29-guia')
+  fail(JSON.stringify(await nodesOf(GUIDE)) === JSON.stringify([...guide.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Adaptive Guidance não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(GUIDE)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const photo = (/** @type {string} */ from) => node('FluxKontextMultiReferenceLatentMethod', { conditioning: [from, 0], reference_latents_method: 'index_timestep_zero' })
+    const both = { positive: ['p', 0], negative: ['q', 0] }
+    const cfg = (/** @type {number} */ value, model = 'u') => node('CFGGuider', { model: [model, 0], ...both, cfg: value })
+    const ours = (/** @type {number} */ threshold, inputs = {}) => node('AdaptiveGuidance', { model: ['u', 0], ...both, threshold, cfg: 4, uncond_zero_scale: 0, cfg_start_pct: 0, ...inputs })
+    const perp = { model: ['u', 0], ...both, empty_conditioning: ['e', 0], cfg: 4, neg_scale: 1 }
+    const shaped = (inputs = {}) => node('AdaptiveProjectedGuidance', { model: ['u', 0], momentum: 0, eta: 1, norm_threshold: 0, mode: 'normal', adaptive_momentum: 0, ...inputs })
+    const drawn = (/** @type {string} */ guider, /** @type {[string, number]} */ sigmas = ['sg', 0], latent = 'z', noise = 'n') => node('SamplerCustomAdvanced', { noise: [noise, 0], guider: [guider, 0], sampler: ['sa', 0], sigmas, latent_image: [latent, 0] })
+    /** @type {Record<string, Record<string, unknown>>} */
+    const tries = { motor: drawn('g1'), limiar1: drawn('g2'), baixo: drawn('g3'), sem: drawn('g4'), tarde: drawn('g5'), perp: drawn('g6'), perp1: drawn('g7'), neutra: drawn('g8'), projetada: drawn('g9') }
+    const graph = (/** @type {number} */ seed) => ({
+      u: node('UNETLoader', { unet_name: 'prova-krea.safetensors', weight_dtype: 'default' }), c: node('CLIPLoader', { clip_name: 'prova-g.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('TextEncodeKrea2OstrisEdit', { clip: ['c', 0], prompt: 'x' }),
+      z: node('EmptySD3LatentImage', { width: 128, height: 128, batch_size: 1 }), l1: sampled('u', 1), l2: sampled('u', 2), r1: node('ReferenceLatent', { conditioning: ['e', 0], latent: ['l1', 0] }), r2: node('ReferenceLatent', { conditioning: ['e', 0], latent: ['l2', 0] }), p: photo('r1'), q: photo('r2'),
+      n: node('RandomNoise', { noise_seed: seed }), n0: node('DisableNoise', {}), sa: node('KSamplerSelect', { sampler_name: 'euler' }), sg: node('BasicScheduler', { model: ['u', 0], scheduler: 'simple', steps: 3, denoise: 1 }), sp: node('SplitSigmas', { sigmas: ['sg', 0], step: 1 }),
+      g1: cfg(4), g2: ours(1), g3: ours(0.9), g4: cfg(1), g5: ours(1, { cfg_start_pct: 0.5 }), g6: node('PerpNegGuider', perp), g7: node('PerpNegAdaptiveGuidanceGuider', { ...perp, threshold: 1, uncond_zero_scale: 0, cfg_start_pct: 0 }),
+      a1: shaped(), g8: cfg(4, 'a1'), a2: shaped({ momentum: 0.5, eta: 0.5, norm_threshold: 15 }), g9: cfg(4, 'a2'),
+      first: drawn('g1', ['sp', 0]), rest: drawn('g4', ['sp', 1], 'first', 'n0'), d1: node('LatentSubtract', { samples1: ['baixo', 0], samples2: ['rest', 0] }), d2: node('LatentSubtract', { samples1: ['motor', 0], samples2: ['neutra', 0] }), d3: node('LatentSubtract', { samples1: ['motor', 0], samples2: ['baixo', 0] }),
+      ...tries, ...Object.fromEntries([...Object.keys(tries), 'd1', 'd2', 'd3'].map(k => [`${k}0`, see(k)])),
+    })
+    const got = await run(graph(5))
+    const of = (/** @type {string} */ k, from = got) => String(from.texts?.[`${k}0`]?.[0])
+    /** A maior diferença entre dois resultados, nos números que o nó mostra. */
+    const gap = (/** @type {string} */ k) => Math.max(...(of(k).match(/\d+\.\d*(?:e[+-]\d+)?/g) ?? ['Infinity']).map(Number))
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && Object.keys(tries).every(k => of(k).includes('tensor(') && !of(k).includes('nan')), `A Adaptive Guidance não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(of('limiar1') === of('motor') && of('perp1') === of('perp'), 'Com limiar 1, a Adaptive Guidance não deu o mesmo que o guia do motor.')
+    fail(gap('d1') < 0.001 && gap('d2') < 0.001 && gap('d3') > 0.005, `Tirar a CFG no meio não saiu igual a tirar na mão: ${gap('d1')}, ${gap('d2')}, ${gap('d3')}`)
+    fail(new Set(['motor', 'baixo', 'sem', 'tarde', 'perp', 'projetada'].map(k => of(k))).size === 6, 'Um ajuste da Adaptive Guidance não mudou nada.')
+    // O guia fica guardado no motor entre um pedido e outro: não pode levar nada de um para o outro.
+    await run(graph(6))
+    const again = await run(graph(5))
+    fail(Object.keys(tries).every(k => of(k, again) === of(k)), 'O mesmo pedido, feito de novo, deu outro resultado na Adaptive Guidance.')
+    const example = JSON.parse(readFileSync(path.join(data, 'custom_nodes', GUIDE, 'example_workflows', 'AGExample.json'), 'utf8'))
+    const plain = new Set(example.nodes.filter((/** @type {{ type: string }} */ n) => n.type !== 'PrimitiveNode').map((/** @type {{ id: number }} */ n) => n.id))
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(example))}], 'guia.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Adaptive Guidance no editor', `document.querySelectorAll('.react-flow__node-frames').length === ${plain.size}`, 20)
+    await sleep(800)
+    const [has, due] = [await js('document.querySelectorAll(".react-flow__edge").length'), example.links.filter((/** @type {number[]} */ l) => plain.has(l[1])).length]
+    fail(has === due, `O editor perdeu ligações do fluxo da Adaptive Guidance: ${has} de ${due}`)
+    await shot('packs-30-guia-editor')
+    console.log(`Adaptive Guidance: ${guide.nodes.length} nós, os da lista; bibliotecas iguais; com limiar 1, igual ao guia do motor; com limiar baixo, igual a tirar a CFG na mão (${gap('d1')}); de novo, igual; o fluxo do autor abre com as ${has} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das quinze.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -833,7 +893,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -843,6 +903,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(guideRow, 'Remover')
+  await waitFor('aviso de remover', `!!${guideRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${guideRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, guideRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', GUIDE)) && pip('freeze') === freezeBefore && !(await nodesOf(GUIDE)).length && (await nodesOf(REDUX)).length === redux.nodes.length, 'Remover a Adaptive Guidance mexeu em mais do que ela.')
 
   await press(reduxRow, 'Remover')
   await waitFor('aviso de remover', `!!${reduxRow}.querySelector('.ext-confirm')`, 5)

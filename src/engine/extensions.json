@@ -773,5 +773,26 @@
       "ReduxAdvanced",
       "StyleModelApplySimple"
     ]
+  },
+  {
+    "id": "ComfyUI-Adaptive-Guidance",
+    "repo": "asagi4/ComfyUI-Adaptive-Guidance",
+    "commit": "181641ca04ac524992f40e8717f5da01eb82ea79",
+    "date": "2025-05-03",
+    "license": "GPL-3.0",
+    "title": "Adaptive Guidance",
+    "description": "Makes images faster: it turns CFG off, the extra pass that reads the negative prompt, once it hardly changes the image any more.",
+    "notes": [
+      "It only speeds up models that run with CFG above 1, such as SDXL. Turbo and distilled models already run without it.",
+      "The two AdaptiveGuider nodes connect to SamplerCustomAdvanced, not to the ordinary KSampler.",
+      "Leave uncond_zero_scale at 0: the author calls it unstable, and it may change in another version."
+    ],
+    "bytes": 66882,
+    "digest": "sha256:f62559ef052e266c0c1502c567d26436de22c1d599a2b3b5a849b526a34b68bb",
+    "nodes": [
+      "AdaptiveGuidance",
+      "AdaptiveProjectedGuidance",
+      "PerpNegAdaptiveGuidanceGuider"
+    ]
   }
 ]
