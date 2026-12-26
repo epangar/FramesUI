@@ -733,5 +733,25 @@
       "BNK_CLIPTextEncodeAdvanced",
       "BNK_CLIPTextEncodeSDXLAdvanced"
     ]
+  },
+  {
+    "id": "ComfyUI-Krea2-Ostris-Edit",
+    "repo": "ostris/ComfyUI-Krea2-Ostris-Edit",
+    "commit": "7756566160c4a1b24bb1bd9f0ff3ced1a83d7547",
+    "date": "2026-07-17",
+    "license": "MIT",
+    "title": "Krea 2 Ostris Edit",
+    "description": "Runs the Krea 2 edit LoRAs trained with ai-toolkit: a written instruction and up to three photos become a new image.",
+    "notes": [
+      "It needs the Krea 2 model and an edit LoRA trained with ai-toolkit, which are not included. In Models, use \"Add a model by link\". Krea 2 has its own licence: read it before commercial use.",
+      "It is not the same method as Krea 2 Edit. Use each LoRA with the extension its author names.",
+      "Leave kv_cache off, unless the LoRA's author says it was trained with it."
+    ],
+    "bytes": 44600,
+    "digest": "sha256:362e37243785e941f3147edaaa698170fa8f7a5091fa530da2c4e0f9c90f41c0",
+    "nodes": [
+      "Krea2OstrisEditModelPatch",
+      "TextEncodeKrea2OstrisEdit"
+    ]
   }
 ]

@@ -38,6 +38,8 @@ const KREA = 'comfyui-krea2edit'
 const krea = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === KREA))
 const WEIGHT = 'ComfyUI_ADV_CLIP_emb'
 const weigher = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === WEIGHT))
+const OSTRIS = 'ComfyUI-Krea2-Ostris-Edit'
+const ostris = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === OSTRIS))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -720,7 +722,51 @@ try {
   console.log(`Advanced CLIP Text Encode: ${weigher.nodes.length} nós, os da lista; bibliotecas iguais; peso 1,4 chega como ${ratio.toFixed(3)}; 7 regras diferentes; sem regra, igual ao nó comum; medidas do SDXL; textos de tamanho diferente param com erro; no editor, 4 nós e 3 ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das doze.
+  // A Krea 2 Ostris Edit, na mesma Krea 2 em miniatura. O motor faz o mesmo método sozinho, então ele serve de gabarito: com uma foto e com
+  // duas, o resultado tem de sair igual ao dele, número por número.
+  await openList()
+  const ostrisRow = `document.getElementById('ext-${OSTRIS}')`
+  await press(ostrisRow, 'Instalar')
+  await waitFor('aviso', `!!${ostrisRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${ostrisRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, ostrisRow)
+  await js(`${ostrisRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-25-ostris')
+  fail(JSON.stringify(await nodesOf(OSTRIS)) === JSON.stringify([...ostris.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Krea 2 Ostris Edit não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(OSTRIS)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const made = (/** @type {string} */ model, /** @type {string} */ positive) => { const k = sampled(model, 9); return { ...k, inputs: { ...k.inputs, positive: [positive, 0] } } }
+    const native = (/** @type {string} */ from) => node('FluxKontextMultiReferenceLatentMethod', { conditioning: [from, 0], reference_latents_method: 'index_timestep_zero' })
+    /** @type {Record<string, Record<string, unknown>>} */
+    const tries = { sem: made('u', 'e'), semFoto: made('m', 'e'), motor1: made('u', 'n1'), dela1: made('m', 'r1'), motor2: made('u', 'n2'), dela2: made('m', 'r2'), guardada: made('g', 'r2'), outra: made('k', 'e') }
+    const got = await run({
+      u: node('UNETLoader', { unet_name: 'prova-krea.safetensors', weight_dtype: 'default' }), c: node('CLIPLoader', { clip_name: 'prova-g.safetensors', type: 'stable_diffusion', device: 'cpu' }), z: node('EmptySD3LatentImage', { width: 128, height: 128, batch_size: 1 }),
+      e: node('TextEncodeKrea2OstrisEdit', { clip: ['c', 0], prompt: 'make it red' }), p1: sampled('u', 1), p2: sampled('u', 2),
+      r1: node('ReferenceLatent', { conditioning: ['e', 0], latent: ['p1', 0] }), r2: node('ReferenceLatent', { conditioning: ['r1', 0], latent: ['p2', 0] }), n1: native('r1'), n2: native('r2'),
+      m: node('Krea2OstrisEditModelPatch', { model: ['u', 0], kv_cache: false }), g: node('Krea2OstrisEditModelPatch', { model: ['u', 0], kv_cache: true }), k: node('Krea2EditModelPatch', { model: ['u', 0], source_latent: ['p1', 0] }),
+      v: node('VAELoader', { vae_name: 'pixel_space' }), i: node('EmptyImage', { width: 1600, height: 1200, batch_size: 1, color: 255 }), t: node('TextEncodeKrea2OstrisEdit', { clip: ['c', 0], prompt: 'x', vae: ['v', 0], image1: ['i', 0], image3: ['i', 0] }), t0: see('t'),
+      ...tries, ...Object.fromEntries(Object.keys(tries).map(k => [`${k}0`, see(k)])),
+    })
+    const of = (/** @type {string} */ k) => String(got.texts?.[`${k}0`]?.[0])
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && Object.keys(tries).every(k => of(k).includes('tensor(') && !of(k).includes('nan')), `A Krea 2 Ostris Edit não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(of('semFoto') === of('sem') && of('dela1') === of('motor1') && of('dela2') === of('motor2') && new Set(['sem', 'dela1', 'dela2'].map(of)).size === 3, 'A Krea 2 Ostris Edit não deu o mesmo que o motor, ou a foto não mudou nada.')
+    fail(of('guardada') !== of('sem') && of('outra') !== of('dela1'), 'kv_cache perdeu as fotos, ou a nota de que o método é outro não vale mais.')
+    fail((of('t').split("'reference_latents'")[1]?.match(/tensor\(/g) ?? []).length === 2, `As duas fotos não viraram referência: ${of('t').slice(-300)}`)
+    const example = readFileSync(path.join(data, 'custom_nodes', OSTRIS, 'workflow', 'Krea2_Ostris_Edit.json'), 'utf8')
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(example)}], 'ostris.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Krea 2 Ostris Edit no editor', `document.querySelectorAll('.react-flow__node').length === ${JSON.parse(example).nodes.length}`, 20)
+    await sleep(800)
+    const [has, due] = [await js('document.querySelectorAll(".react-flow__edge").length'), JSON.parse(example).links.length]
+    fail(has === due, `O editor perdeu ligações do fluxo da Krea 2 Ostris Edit: ${has} de ${due}`)
+    await shot('packs-26-ostris-editor')
+    console.log(`Krea 2 Ostris Edit: ${ostris.nodes.length} nós, os da lista; bibliotecas iguais; com uma e com duas fotos, igual ao método do motor; o fluxo do autor abre com as ${has} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das treze.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -729,7 +775,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -739,6 +785,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(ostrisRow, 'Remover')
+  await waitFor('aviso de remover', `!!${ostrisRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${ostrisRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, ostrisRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', OSTRIS)) && pip('freeze') === freezeBefore && !(await nodesOf(OSTRIS)).length && (await nodesOf(WEIGHT)).length === weigher.nodes.length, 'Remover a Krea 2 Ostris Edit mexeu em mais do que ela.')
 
   await press(weightRow, 'Remover')
   await waitFor('aviso de remover', `!!${weightRow}.querySelector('.ext-confirm')`, 5)
