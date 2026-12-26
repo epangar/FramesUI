@@ -19,8 +19,11 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Inpaint Crop and Stitch** | Redoes only the masked part of an image, at the size you choose |
 | **Detail Daemon** | More or less fine detail in the image, in workflows with a custom sampler |
 | **Inpaint Nodes** | Prepares the masked part before redoing it: grows the mask, fills or blurs under it, matches the colors |
+| **Image Saver** | Saves images with the generation settings inside, in the format Civitai reads |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
+
+Image Saver goes online: it asks civitai.com about the models in the workflow, sending only their fingerprint (hash), never your prompt or images. Turn off **download_civitai_data** in its nodes to keep it offline.
 
 ## Why so few
 

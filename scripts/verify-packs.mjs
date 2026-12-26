@@ -1,4 +1,4 @@
-// Prova das extensões pequenas (a Detail Daemon pede só a matplotlib; as outras, biblioteca nenhuma), no app real, numa pasta de dados à parte (<FRAMES_HOME>-packs, apagada no fim):
+// Prova das extensões pequenas (a Detail Daemon pede só a matplotlib e a Image Saver, a piexif; as outras, biblioteca nenhuma), no app real, numa pasta de dados à parte (<FRAMES_HOME>-packs, apagada no fim):
 // instalar pela tela, os nós que o motor carrega contra a lista, um fluxo com eles no editor, desligar, ligar e remover.
 // O motor é uma cópia do instalado neste PC, e o Python dele também, com os arquivos por link: instalar e remover biblioteca só cria e
 // apaga nomes na cópia. Não gera imagem com modelo. A KJNodes, que instala muitas bibliotecas, é o verify:ext. Uso: npm run verify:packs
@@ -22,6 +22,8 @@ const DETAIL = 'ComfyUI-Detail-Daemon'
 const detail = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === DETAIL))
 const INPAINT = 'comfyui-inpaint-nodes'
 const inpaint = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === INPAINT))
+const SAVER = 'ComfyUI-Image-Saver'
+const saver = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === SAVER))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -304,9 +306,42 @@ try {
   const telea = await run({ ...base4, 5: inp('MaskedFill', { image: ['1', 0], mask: ['4', 0], fill: 'telea', falloff: 0 }), 6: pic('5', 'telea') })
   fail(!telea.ok && /cv2/.test(JSON.stringify(telea)), `O preenchimento telea sem a OpenCV devia falhar com o motivo: ${JSON.stringify(telea).slice(0, 300)}`)
   console.log('Inpaint Nodes: 15 nós, os da lista; bibliotecas iguais; telea sem a OpenCV falha com o motivo')
+
+  // A Image Saver: os ajustes gravados em cada tipo de arquivo voltam iguais, as imagens entram no Histórico e fora da pasta é recusado.
+  // Com download_civitai_data desligado: a prova não fala com a internet.
+  const saverRow = `document.getElementById('ext-${SAVER}')`
+  await press(saverRow, 'Instalar')
+  await waitFor('aviso', `!!${saverRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${saverRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, saverRow)
+  await js(`${saverRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-10-salvar')
+  fail(JSON.stringify(await nodesOf(SAVER)) === JSON.stringify([...saver.nodes].sort()), `Os nós da Image Saver não são os da lista: ${await nodesOf(SAVER)}`)
+  const withSaver = pip('freeze').split(/\r?\n/).filter(l => l && !withDetail.split(/\r?\n/).includes(l))
+  fail(withSaver.length === 1 && withSaver[0].startsWith('piexif==') && protectedPins(pip('freeze')) === protectedPins(libs), `Instalar a Image Saver mexeu no que já havia: ${withSaver}`)
+  const about = { positive: 'a red fox, 日本 é', negative: 'blurry', seed_value: 7, steps: 9, cfg: 1.5, sampler_name: 'euler', scheduler_name: 'karras' }
+  const file = (/** @type {string} */ extension, extra = {}) => ({ class_type: 'Image Saver Simple', inputs: { images: ['1', 0], filename: 'prova-%seed-%steps', path: '', extension, lossless_webp: true, quality_jpeg_or_webp: 95, optimize_png: false, embed_workflow: true, save_workflow_as_json: false, metadata: ['2', 0], ...extra } })
+  const source = {
+    1: { class_type: 'EmptyImage', inputs: { width: 320, height: 200, batch_size: 1, color: 0x3060c0 } },
+    2: { class_type: 'Image Saver Metadata', inputs: { ...about, width: 320, height: 200, download_civitai_data: false, easy_remix: true } }
+  }
+  const types = ['png', 'jpeg', 'webp', 'avif']
+  const kept = await run({ ...source, ...Object.fromEntries(types.map((t, i) => [10 + i, file(t)])) })
+  const names = types.map(t => `prova-7-9.${t}`)
+  fail(kept.ok && !Object.keys(kept.nodeErrors ?? {}).length && names.every(n => kept.saved.some((/** @type {any} */ e) => e.file === n && e.width === 320 && e.height === 200)), `Salvar com os ajustes falhou: ${JSON.stringify(kept).slice(0, 900)}`)
+  const shown = await js(`Promise.all(${JSON.stringify(kept.results.map((/** @type {any} */ r) => r.src))}.map(src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i.width + 'x' + i.height); i.onerror = () => ok('erro'); i.src = src })))`)
+  fail(shown.length === 4 && shown.every((/** @type {string} */ s) => s === '320x200'), `A tela não abriu as imagens salvas: ${shown}`)
+  const back = await run(Object.fromEntries(names.flatMap((n, i) => [[10 * i + 1, { class_type: 'Load Image with Metadata (Image Saver)', inputs: { image: `${n} [output]` } }], [10 * i + 2, see(String(10 * i + 1), 3)], [10 * i + 3, see(String(10 * i + 1), 4)]])))
+  fail(back.ok && names.every((_, i) => back.texts[10 * i + 2][0] === about.positive && back.texts[10 * i + 3][0] === about.negative), `Os ajustes não voltaram iguais: ${JSON.stringify(back).slice(0, 900)}`)
+  const again = await run({ ...source, 10: file('png', { filename: 'prova-7-9' }) })
+  fail(again.ok && again.saved[0].file === 'prova-7-9_01.png', `O mesmo nome não ganhou número: ${JSON.stringify(again.saved)}`)
+  const away = await run({ ...source, 10: file('png', { path: '../fora' }) })
+  fail(!away.ok && !existsSync(path.join(data, 'fora')), `Fora da pasta de resultados não foi recusado: ${JSON.stringify(away).slice(0, 300)}`)
+  console.log(`Image Saver: ${saver.nodes.length} nós, os da lista; ${types.join(', ')} com os ajustes de volta e no Histórico; fora da pasta recusado; entrou`, withSaver[0])
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das quatro.
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das cinco.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -315,7 +350,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -325,6 +360,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(saverRow, 'Remover')
+  await waitFor('aviso de remover', `!!${saverRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${saverRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, saverRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', SAVER)) && pip('freeze') === withDetail && !(await nodesOf(SAVER)).length && (await nodesOf(INPAINT)).length === inpaint.nodes.length, 'Remover a Image Saver mexeu em mais do que ela.')
 
   await press(inpaintRow, 'Remover')
   await waitFor('aviso de remover', `!!${inpaintRow}.querySelector('.ext-confirm')`, 5)

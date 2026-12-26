@@ -247,6 +247,20 @@ test('GIF do Video Combine: o tamanho sai do cabeçalho do arquivo', async () =>
   assert.deepEqual([e.width, e.height, e.kind], [320, 144, undefined])
 })
 
+test('imagem que um nó salvou em JPEG, WebP ou AVIF: o tamanho sai do cabeçalho do arquivo, e arquivo estranho fica sem tamanho', async () => {
+  const { entryFromGraph } = await import('../src/engine/history.mjs')
+  const sizeOf = (file, bytes) => {
+    const e = entryFromGraph({ file, bytes, graph: {}, seconds: 1, at: 1, untitled: 'Workflow' })
+    return [e.width, e.height]
+  }
+  // Os três gravados pelo Pillow do motor, 64 x 40; do JPEG, só o começo, até o tamanho.
+  const jpeg = Buffer.concat([Buffer.from('ffd8ffe000104a46494600010100000100010000ffc0001108002800400301220002110103110', 'hex'), Buffer.alloc(16)])
+  const webp = Buffer.from('UklGRkoAAABXRUJQVlA4ID4AAACwAwCdASpAACgAPtForlIoJiQioqgBABoJZwDUQoAAFRpjHFMG+AD+5fo/7U2Kqed3+a+IFwX+FKx+6EAAAA==', 'base64')
+  const avif = Buffer.from('AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAALAAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAQAAAACgAAAAQcGl4aQAAAAADCAgI', 'base64')
+  assert.deepEqual([sizeOf('a.jpeg', jpeg), sizeOf('a.webp', webp), sizeOf('a.avif', avif)], [[64, 40], [64, 40], [64, 40]])
+  for (const f of ['a.jpg', 'a.webp', 'a.avif', 'a.png']) assert.deepEqual([sizeOf(f, Buffer.alloc(64)), sizeOf(f, avif.subarray(0, 24)), sizeOf(f, Buffer.alloc(0))], [[0, 0], [0, 0], [0, 0]], f)
+})
+
 test('resultado que sumiu da pasta fica guardado no histórico e volta com o favorito; o apagado pelo app sai de vez', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'frames-sumiu-'))
   const file = path.join(dir, 'h.json')

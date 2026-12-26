@@ -5,6 +5,7 @@
 import { copyFileSync, existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pngText } from '../renderer/flow/import.mjs'
+import { imageSize } from './batch.mjs'
 
 /**
  * Uma geração no histórico. graph é o pedido exato que foi ao motor, engine a versão dele e params as configurações da tela:
@@ -180,6 +181,21 @@ const gifSize = bytes => {
   return b.length === 10 && b.toString('latin1', 0, 3) === 'GIF' ? [b.readUInt16LE(6), b.readUInt16LE(8)] : [0, 0]
 }
 
+/** O mesmo de um AVIF (a Image Saver grava assim): a caixa ispe, no começo do arquivo. @param {Uint8Array} bytes */
+const avifSize = bytes => {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length)
+  const at = b.toString('latin1', 4, 8) === 'ftyp' ? b.indexOf('ispe', 0, 'latin1') : -1
+  return at > 0 && at + 16 <= b.length ? [b.readUInt32BE(at + 8), b.readUInt32BE(at + 12)] : [0, 0]
+}
+
+/** Largura e altura de uma imagem que um nó salvou, em qualquer tipo que o app mostra. @param {string} file @param {Uint8Array} bytes */
+const savedSize = (file, bytes) => {
+  if (/\.gif$/i.test(file)) return gifSize(bytes)
+  if (/\.avif$/i.test(file)) return avifSize(bytes)
+  const size = imageSize(bytes)
+  return size ? [size.width, size.height] : [0, 0]
+}
+
 /** Primeiro valor de um campo com esse nome em qualquer nó do pedido. @param {Record<string, any>} prompt @param {string[]} names */
 export const firstValue = (prompt, names) => {
   for (const node of Object.values(prompt)) for (const n of names) if (n in node.inputs && !Array.isArray(node.inputs[n])) return node.inputs[n]
@@ -218,7 +234,7 @@ export function promptOf(graph) {
 export function entryFromGraph({ file, bytes, graph, seconds, at, untitled }) {
   const video = isVideoFile(file)
   // Vídeo: tamanho e duração do que foi pedido ao motor (o arquivo não é PNG).
-  const [width, height] = video ? [Number(firstValue(graph, ['width']) ?? 0), Number(firstValue(graph, ['height']) ?? 0)] : /\.gif$/i.test(file) ? gifSize(bytes) : pngSize(bytes)
+  const [width, height] = video ? [Number(firstValue(graph, ['width']) ?? 0), Number(firstValue(graph, ['height']) ?? 0)] : savedSize(file, bytes)
   const frames = Number(firstValue(graph, ['length']))
   const fps = Number(firstValue(graph, ['fps', 'frame_rate']))
   return {
