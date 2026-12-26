@@ -2179,6 +2179,10 @@
     "one": "{0} Steuerung, die andere Knoten überspringt oder stummschaltet, wurde weggelassen; diese Knoten bleiben wie gespeichert.",
     "other": "{0} Steuerungen, die andere Knoten überspringen oder stummschalten, wurden weggelassen; diese Knoten bleiben wie gespeichert."
   },
+  "{0} pauses were left out; the workflow runs to the end without stopping there.": {
+    "one": "{0} Pause wurde ausgelassen; der Workflow läuft dort ohne Halt bis zum Ende.",
+    "other": "{0} Pausen wurden ausgelassen; der Workflow läuft dort ohne Halt bis zum Ende."
+  },
   "Copy link": "Link kopieren",
   "FramesUI could not read this link.": "FramesUI konnte diesen Link nicht lesen.",
   "This image was made with a model that is not in this version of FramesUI: {0}.": "Dieses Bild wurde mit einem Modell erstellt, das es in dieser FramesUI-Version nicht gibt: {0}.",

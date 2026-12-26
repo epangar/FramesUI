@@ -2179,6 +2179,10 @@
     "one": "{0} commande qui ignore ou désactive d’autres nœuds a été laissée de côté ; ces nœuds restent tels qu’enregistrés.",
     "other": "{0} commandes qui ignorent ou désactivent d’autres nœuds ont été laissées de côté ; ces nœuds restent tels qu’enregistrés."
   },
+  "{0} pauses were left out; the workflow runs to the end without stopping there.": {
+    "one": "{0} pause a été laissée de côté ; le workflow va jusqu'au bout sans s'y arrêter.",
+    "other": "{0} pauses ont été laissées de côté ; le workflow va jusqu'au bout sans s'y arrêter."
+  },
   "Copy link": "Copier le lien",
   "FramesUI could not read this link.": "FramesUI n’a pas pu lire ce lien.",
   "This image was made with a model that is not in this version of FramesUI: {0}.": "Cette image a été faite avec un modèle absent de cette version de FramesUI : {0}.",

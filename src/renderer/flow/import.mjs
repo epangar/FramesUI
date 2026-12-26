@@ -214,6 +214,46 @@ function powerLoras(node, links, catalog) {
   }
 }
 
+/** Os números da mxToolkit: a ordem em que o arquivo guarda os campos e, por saída, o inteiro, o decimal e a chave que diz qual vale. */
+const MX = /** @type {Record<string, { fields: string[], outs: string[][] }>} */ ({
+  mxSeed: { fields: ['X'], outs: [['X']] },
+  mxSlider: { fields: ['Xi', 'Xf', 'isfloatX'], outs: [['Xi', 'Xf', 'isfloatX']] },
+  mxSlider2D: { fields: ['Xi', 'Xf', 'Yi', 'Yf', 'isfloatX', 'isfloatY'], outs: [['Xi', 'Xf', 'isfloatX'], ['Yi', 'Yf', 'isfloatY']] },
+})
+
+/**
+ * Seed e sliders da mxToolkit viram números do motor, um para cada saída. A seed dela só muda no clique: fica fixa.
+ * @param {UiNode} node @param {Link[]} links @returns {{ nodes: UiNode[], links: Link[] }}
+ */
+function mxNumbers(node, links) {
+  const { fields, outs } = MX[node.type]
+  const read = (/** @type {string} */ f) => Number(node.overrides?.[f] ?? /** @type {any} */ (node.widgets_values)?.[fields.indexOf(f)]) || 0
+  const used = outs.map(([int, float, isFloat]) => (isFloat && read(isFloat) > 0 ? float : int))
+  const title = node.title && node.title !== node.type ? node.title : node.type === 'mxSeed' ? 'Seed' : ''
+  const nodes = used.map((field, k) => {
+    const float = field === outs[k][1]
+    return /** @type {UiNode} */ ({
+      ...node,
+      id: k ? `${node.id}~${k + 1}` : node.id,
+      type: float ? 'PrimitiveFloat' : 'PrimitiveInt',
+      title: outs.length < 2 ? title || undefined : title ? `${title} (${'XY'[k]})` : 'XY'[k],
+      pos: [Number(node.pos?.[0]) || 0, (Number(node.pos?.[1]) || 0) + k * 120],
+      inputs: [{ name: 'value' }],
+      overrides: undefined,
+      widgets_values: float ? [read(field)] : [read(field), 'fixed'],
+    })
+  })
+  return {
+    nodes,
+    links: links.flatMap(l => {
+      if (l.origin_id === node.id) return nodes[l.origin_slot] ? [{ ...l, origin_id: nodes[l.origin_slot].id, origin_slot: 0 }] : []
+      if (l.target_id !== node.id) return [l]
+      const k = used.indexOf(node.inputs?.[l.target_slot]?.name ?? '')
+      return k < 0 ? [] : [{ ...l, target_id: nodes[k].id, target_slot: 0 }]
+    }),
+  }
+}
+
 /**
  * Remove o que o editor do Frames não tem como nó, refazendo as ligações em volta. Notas, reroutes e nós pulados ou
  * silenciados ficam como estão (o editor mostra; `runnable` resolve ao rodar).
@@ -222,6 +262,7 @@ function powerLoras(node, links, catalog) {
 function simplify(nodes, links, catalog, warnings) {
   let notes = 0
   let controls = 0
+  let stops = 0
   for (const node of [...nodes]) {
     const drop = () => {
       nodes = nodes.filter(n => n !== node)
@@ -240,8 +281,16 @@ function simplify(nodes, links, catalog, warnings) {
     } else if (!(node.type in catalog) && /Note$/.test(node.type)) {
       notes++
       drop()
-    } else if (node.type === 'Reroute (rgthree)') {
+    } else if (node.type === 'Reroute (rgthree)' || node.type === 'mxReroute') {
       node.type = 'Reroute'
+    } else if (node.type === 'mxStop') {
+      // Lá ele para a execução até a pessoa mandar continuar; pulado, só passa.
+      if (node.mode !== 4) stops++
+      node.type = 'Reroute'
+    } else if (Object.hasOwn(MX, node.type) && 'PrimitiveInt' in catalog && 'PrimitiveFloat' in catalog) {
+      const made = mxNumbers(node, links)
+      nodes = nodes.flatMap(n => (n === node ? made.nodes : [n]))
+      links = made.links
     } else if (node.type === 'Seed (rgthree)' && 'PrimitiveInt' in catalog) {
       // -1 é "sorteie a cada execução"; -2 e -3 (somar e tirar 1 da última) também mudam a cada vez, e a última não vem no arquivo.
       const seed = Number(node.overrides?.seed ?? /** @type {any} */ (node.widgets_values)?.[0] ?? 0) || 0
@@ -259,6 +308,7 @@ function simplify(nodes, links, catalog, warnings) {
     }
   }
   if (controls) warnings.push(trn(controls, '{0} control that skips or mutes other nodes was left out; those nodes stay as they were saved.', '{0} controls that skip or mute other nodes were left out; those nodes stay as they were saved.'))
+  if (stops) warnings.push(trn(stops, '{0} pause was left out; the workflow runs to the end without stopping there.', '{0} pauses were left out; the workflow runs to the end without stopping there.'))
   if (notes) warnings.push(trn(notes, '{0} note was left out.', '{0} notes were left out.'))
   return { nodes, links }
 }

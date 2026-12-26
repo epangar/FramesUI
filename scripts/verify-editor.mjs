@@ -365,6 +365,34 @@ try {
   fail(await skip(), 'Ctrl+B deveria pular o Primeiro disponível.')
   fail(!(await skip()), 'Ctrl+B de novo deveria trazê-lo de volta.')
   console.log('rgthree: Seed, Any Switch e Power Lora Loader abrem e rodam sem a extensão.')
+  // ---- mxToolkit: a Seed e os sliders viram números que chegam ao motor, e o Stop e o Reroute só passam
+  await drop('mxtoolkit.json', {
+    nodes: [
+      ui(1, 'mxSlider2D', [0, 0], { title: 'Tamanho', outputs: ['', ''].map((name, i) => ({ name, type: 'INT', links: [i + 1] })), widgets_values: [320, 320, 192, 192, 0, 0] }),
+      ui(2, 'mxSeed', [0, 260], { outputs: [{ name: '', type: 'INT', links: [3] }], widgets_values: [16711680] }),
+      ui(3, 'mxSlider', [0, 420], { title: 'Escala', outputs: [{ name: '', type: 'FLOAT', links: [4] }], widgets_values: [0, 0.5, 1] }),
+      ui(4, 'EmptyImage', [380, 0], { inputs: ['width', 'height', 'color'].map((name, i) => ({ name, type: 'INT', widget: { name }, link: i + 1 })), outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [5] }], widgets_values: [64, 64, 1, 0] }),
+      ui(5, 'ImageScaleBy', [760, 0], { inputs: [{ name: 'image', type: 'IMAGE', link: 5 }, { name: 'scale_by', type: 'FLOAT', widget: { name: 'scale_by' }, link: 4 }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [6] }], widgets_values: ['nearest-exact', 1] }),
+      ui(6, 'mxReroute', [1120, 0], { inputs: [{ name: '', type: '*', link: 6 }], outputs: [{ name: '', type: 'IMAGE', links: [7] }] }),
+      ui(7, 'mxStop', [1120, 160], { inputs: [{ name: 'In', type: 'IMAGE', link: 7 }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [8] }] }),
+      ui(8, 'SaveImage', [1240, 0], { inputs: [{ name: 'images', type: 'IMAGE', link: 8 }], widgets_values: ['Frames'] }),
+    ],
+    links: [[1, 1, 0, 4, 0, 'INT'], [2, 1, 1, 4, 1, 'INT'], [3, 2, 0, 4, 2, 'INT'], [4, 3, 0, 5, 1, 'FLOAT'], [5, 4, 0, 5, 0, 'IMAGE'], [6, 5, 0, 6, 0, 'IMAGE'], [7, 6, 0, 7, 0, 'IMAGE'], [8, 7, 0, 8, 0, 'IMAGE']],
+    groups: [],
+    version: 0.4,
+  })
+  await waitFor('fluxo da mxToolkit', `document.querySelectorAll('.react-flow__node').length === 9`, 15)
+  const mx = await js(`document.querySelector('.flow').innerText`)
+  fail(!mx.includes('não tem este nó') && ['Tamanho (X)', 'Tamanho (Y)', 'Escala', '1 pausa ficou de fora'].every(t => mx.includes(t)), `Os nós da mxToolkit deveriam abrir como números, com o aviso da pausa: ${mx}`)
+  fail((await js(`document.querySelectorAll('.react-flow__edge-path').length`)) === 8, 'As oito ligações deveriam aparecer.')
+  await sleep(700)
+  await app.shot('editor-mxtoolkit')
+  await run()
+  await done()
+  await waitFor('a imagem no resultado', `document.querySelector('${node('8')} img')?.naturalWidth > 0`, 10)
+  const got = await js(`(async () => { const b = await createImageBitmap(await (await fetch(document.querySelector('${node('8')} img').src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return [b.width, b.height, ...c.getImageData(5, 5, 1, 1).data].join() })()`)
+  fail(got === '160,96,255,0,0,255', `Os números da mxToolkit deveriam chegar ao motor (160x96, vermelho): ${got}`)
+  console.log('mxToolkit: Seed, sliders, Stop e Reroute abrem e rodam sem a extensão.')
   console.log('APROVADO: abas, menu, nome, cor, recolher, alinhar, seed nova, áudio, Set e Get no editor de nós.')
 } finally {
   app?.close()
