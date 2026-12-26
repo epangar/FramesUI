@@ -40,6 +40,8 @@ const WEIGHT = 'ComfyUI_ADV_CLIP_emb'
 const weigher = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === WEIGHT))
 const OSTRIS = 'ComfyUI-Krea2-Ostris-Edit'
 const ostris = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === OSTRIS))
+const REDUX = 'ComfyUI_AdvancedRefluxControl'
+const redux = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === REDUX))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -766,7 +768,63 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das treze.
+  // A Advanced Redux Control, com o leitor de imagem e o Redux em miniatura (o desenho é o de verdade, os pesos quase todos zero). Na força
+  // máxima ela tem de dar o mesmo que o nó do motor; mais fraca, com a foto inteira e com máscara, outra coisa.
+  await openList()
+  const reduxRow = `document.getElementById('ext-${REDUX}')`
+  blankModel(path.join(data, 'models', 'clip_vision', 'prova-olho.safetensors'), [
+    ...pair('vision_model.embeddings.patch_embedding', 1152, 3, 14, 14), ['vision_model.embeddings.position_embedding.weight', 729, 1152], ...pair('vision_model.post_layernorm', 1152),
+    ...Array.from({ length: 27 }, (_, n) => `vision_model.encoder.layers.${n}`).flatMap(k => [...pair(`${k}.layer_norm1`, 1152), ...pair(`${k}.layer_norm2`, 1152), ...['q', 'k', 'v', 'out'].flatMap(a => pair(`${k}.self_attn.${a}_proj`, 1152, 1152)), ...pair(`${k}.mlp.fc1`, 4304, 1152), ...pair(`${k}.mlp.fc2`, 1152, 4304)]),
+  ], 5)
+  blankModel(path.join(data, 'models', 'style_models', 'prova-redux.safetensors'), [...pair('redux_up', 12288, 1152), ...pair('redux_down', 4096, 12288)], Infinity)
+  await press(reduxRow, 'Instalar')
+  await waitFor('aviso', `!!${reduxRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${reduxRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, reduxRow)
+  await js(`${reduxRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-27-redux')
+  fail(JSON.stringify(await nodesOf(REDUX)) === JSON.stringify([...redux.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Advanced Redux Control não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(REDUX)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const fine = (inputs = {}) => node('ReduxAdvanced', { conditioning: ['c', 0], style_model: ['s', 0], clip_vision: ['o', 0], image: ['i', 0], downsampling_factor: 3, downsampling_function: 'area', mode: 'center crop (square)', weight: 1, autocrop_margin: 0.1, ...inputs })
+    const simple = (/** @type {string} */ image_strength) => node('StyleModelApplySimple', { conditioning: ['c', 0], style_model: ['s', 0], clip_vision_output: ['e', 0], image_strength })
+    const native = (/** @type {string} */ from) => node('StyleModelApply', { conditioning: ['c', 0], style_model: ['s', 0], clip_vision_output: [from, 0], strength: 1, strength_type: 'multiply' })
+    const base = {
+      l: node('CLIPLoader', { clip_name: 'prova-l.safetensors', type: 'sd3', device: 'cpu' }), c: node('CLIPTextEncode', { clip: ['l', 0], text: 'a cat' }),
+      s: node('StyleModelLoader', { style_model_name: 'prova-redux.safetensors' }), o: node('CLIPVisionLoader', { clip_name: 'prova-olho.safetensors' }),
+    }
+    /** @type {Record<string, Record<string, unknown>>} */
+    const tries = { motor: native('e'), maxima: simple('highest'), media: simple('medium'), minima: simple('lowest'), um: fine({ downsampling_factor: 1 }), umMotor: native('e2'), dois: fine({ downsampling_factor: 2 }), inteira: fine({ mode: 'keep aspect ratio' }), preta: fine({ mask: ['k', 0] }) }
+    const got = await run({
+      ...base, r: node('EmptyImage', { width: 450, height: 600, batch_size: 1, color: 0xff0000 }), b: node('EmptyImage', { width: 450, height: 600, batch_size: 1, color: 0x0000ff }),
+      i: node('ImageStitch', { image1: ['r', 0], image2: ['b', 0], direction: 'right', match_image_size: true, spacing_width: 0, spacing_color: 'white' }), k: node('SolidMask', { value: 0, width: 64, height: 64 }),
+      e: node('CLIPVisionEncode', { clip_vision: ['o', 0], image: ['i', 0], crop: 'center' }), e2: node('CLIPVisionEncode', { clip_vision: ['o', 0], image: ['um', 1], crop: 'none' }),
+      ...tries, ...Object.fromEntries(['c', ...Object.keys(tries)].map(k => [`${k}0`, see(k)])),
+    })
+    const of = (/** @type {string} */ k) => String(got.texts?.[`${k}0`]?.[0])
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && ['c', ...Object.keys(tries)].every(k => of(k).includes('tensor(') && !of(k).includes('nan')), `A Advanced Redux Control não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(of('maxima') === of('motor') && of('um') === of('umMotor'), 'Na força máxima, a Advanced Redux Control não deu o mesmo que o nó do motor.')
+    fail(new Set(['c', 'maxima', 'media', 'minima', 'dois', 'inteira'].map(of)).size === 6, 'A força ou o recorte da Advanced Redux Control não mudou nada.')
+    fail(of('preta') === of('c'), 'A máscara preta não desliga mais a foto: a nota do cartão ficou velha.')
+    const two = await run({ ...base, i: node('EmptyImage', { width: 500, height: 500, batch_size: 2, color: 255 }), x: fine(), x0: see('x') })
+    fail(!two.ok, 'Duas fotos num nó só rodaram: a nota do cartão ficou velha.')
+    const example = JSON.parse(readFileSync(path.join(data, 'custom_nodes', REDUX, 'advanced_workflow.json'), 'utf8'))
+    // O PrimitiveNode vira o valor do campo, e a ligação dele some junto.
+    const plain = new Set(example.nodes.filter((/** @type {{ type: string }} */ n) => n.type !== 'PrimitiveNode').map((/** @type {{ id: number }} */ n) => n.id))
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(example))}], 'redux.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Advanced Redux Control no editor', `document.querySelectorAll('.react-flow__node').length === ${plain.size}`, 20)
+    await sleep(800)
+    const [has, due] = [await js('document.querySelectorAll(".react-flow__edge").length'), example.links.filter((/** @type {number[]} */ l) => plain.has(l[1])).length]
+    fail(has === due, `O editor perdeu ligações do fluxo da Advanced Redux Control: ${has} de ${due}`)
+    await shot('packs-28-redux-editor')
+    console.log(`Advanced Redux Control: ${redux.nodes.length} nós, os da lista; bibliotecas iguais; na força máxima, igual ao nó do motor; máscara preta desliga a foto e duas fotos param, como o cartão diz; o fluxo do autor abre com as ${has} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das quatorze.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -775,7 +833,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -785,6 +843,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(reduxRow, 'Remover')
+  await waitFor('aviso de remover', `!!${reduxRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${reduxRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, reduxRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', REDUX)) && pip('freeze') === freezeBefore && !(await nodesOf(REDUX)).length && (await nodesOf(OSTRIS)).length === ostris.nodes.length, 'Remover a Advanced Redux Control mexeu em mais do que ela.')
 
   await press(ostrisRow, 'Remover')
   await waitFor('aviso de remover', `!!${ostrisRow}.querySelector('.ext-confirm')`, 5)

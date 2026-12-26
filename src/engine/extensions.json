@@ -753,5 +753,25 @@
       "Krea2OstrisEditModelPatch",
       "TextEncodeKrea2OstrisEdit"
     ]
+  },
+  {
+    "id": "ComfyUI_AdvancedRefluxControl",
+    "repo": "kaibioinfo/ComfyUI_AdvancedRefluxControl",
+    "commit": "2b95c2c866399ca1914b4da486fe52808f7a9c60",
+    "date": "2025-04-19",
+    "license": "MIT",
+    "title": "Advanced Redux Control",
+    "description": "Sets how much a reference photo counts in FLUX.1, so the prompt is followed too. It can also use only part of the photo.",
+    "notes": [
+      "It needs FLUX.1, FLUX.1 Redux and the SigLIP image reader, which are not included. Redux asks for a Hugging Face login and its licence is non-commercial: read it first.",
+      "One photo per node: a batch of photos stops with an error. To mix two photos, use two nodes in a row.",
+      "In the mask, white is the part of the photo that counts. An all-black mask, which Load Image gives when the photo has no transparency, turns the photo off without a warning."
+    ],
+    "bytes": 60620,
+    "digest": "sha256:f07b9cb7c8d89193be8fcf4ea41b8704dd7394ef565741ffb9aac9540c1eaa91",
+    "nodes": [
+      "ReduxAdvanced",
+      "StyleModelApplySimple"
+    ]
   }
 ]
