@@ -2,6 +2,7 @@
 // percebe. Segue os imports de cada programa que o Node ou o Electron abre direto.
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { test } from 'node:test'
 
@@ -28,4 +29,10 @@ test('todo arquivo que o app instalado importa vai no pacote', () => {
   assert.ok(all.size > 40 && all.has('src/renderer/flow/import.mjs'), `os imports não foram seguidos: ${all.size}`)
   const packed = (/** @type {string} */ f) => files.some((/** @type {string} */ p) => (p.endsWith('/**') ? f.startsWith(p.slice(0, -2)) : p === f))
   assert.deepEqual([...all].filter(f => !packed(f)), [])
+})
+
+test('npm install deixa o Electron inteiro (npm start abre)', () => {
+  // O yauzl 2, que o instalador do Electron pede, trava no primeiro arquivo no Node 26, e a instalação termina "certa" pela metade:
+  // por isso o overrides do package.json. Sem o programa, o pacote electron para já no require.
+  assert.ok(existsSync(createRequire(import.meta.url)('electron')))
 })
