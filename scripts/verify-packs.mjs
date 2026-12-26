@@ -24,6 +24,8 @@ const INPAINT = 'comfyui-inpaint-nodes'
 const inpaint = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === INPAINT))
 const SAVER = 'ComfyUI-Image-Saver'
 const saver = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === SAVER))
+const LOGIC = 'ComfyUI-Logic'
+const logic = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LOGIC))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -339,9 +341,43 @@ try {
   const away = await run({ ...source, 10: file('png', { path: '../fora' }) })
   fail(!away.ok && !existsSync(path.join(data, 'fora')), `Fora da pasta de resultados não foi recusado: ${JSON.stringify(away).slice(0, 300)}`)
   console.log(`Image Saver: ${saver.nodes.length} nós, os da lista; ${types.join(', ')} com os ajustes de volta e no Histórico; fora da pasta recusado; entrou`, withSaver[0])
+
+  // A Logic: comparar, escolher um de dois (texto e imagem) e os valores, pelo motor e num fluxo aberto no editor.
+  const logicRow = `document.getElementById('ext-${LOGIC}')`
+  const freezeBefore = pip('freeze')
+  await press(logicRow, 'Instalar')
+  await waitFor('aviso', `!!${logicRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${logicRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, logicRow)
+  await js(`${logicRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-11-logica')
+  fail(JSON.stringify(await nodesOf(LOGIC)) === JSON.stringify([...logic.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Logic não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(LOGIC)}`)
+  const lg = (/** @type {string} */ type, inputs = {}) => ({ class_type: `${type}-🔬`, inputs })
+  const flat = (/** @type {number} */ width) => ({ class_type: 'EmptyImage', inputs: { width, height: 64, batch_size: 1, color: 255 } })
+  const pick = {
+    1: lg('Int', { value: 3 }), 2: lg('Float', { value: 2.5 }), 3: lg('String', { value: 'sim 日本 é' }), 4: lg('String', { value: 'não' }), 5: lg('Bool', { value: false }),
+    6: lg('Compare', { a: ['1', 0], b: ['2', 0], comparison: 'a > b' }), 7: lg('If ANY return A else B', { ANY: ['6', 0], IF_TRUE: ['3', 0], IF_FALSE: ['4', 0] }), 8: see('7'),
+    9: lg('If ANY return A else B', { ANY: ['5', 0], IF_TRUE: ['3', 0], IF_FALSE: ['4', 0] }), 10: see('9'), 11: lg('DebugPrint', { ANY: ['7', 0] }),
+  }
+  const chosen = await run({ ...pick, 12: flat(96), 13: flat(160), 14: lg('If ANY return A else B', { ANY: ['5', 0], IF_TRUE: ['12', 0], IF_FALSE: ['13', 0] }), 15: { class_type: 'PreviewImage', inputs: { images: ['14', 0] } } })
+  fail(chosen.ok && !Object.keys(chosen.nodeErrors ?? {}).length && chosen.texts[8][0] === 'sim 日本 é' && chosen.texts[10][0] === 'não', `A Logic escolheu errado: ${JSON.stringify(chosen).slice(0, 600)}`)
+  const width = await js(`new Promise(ok => { const i = new Image(); i.onload = () => ok(i.width); i.onerror = () => ok(0); i.src = ${JSON.stringify(chosen.results.find((/** @type {any} */ x) => x.node === '15')?.src ?? '')} })`)
+  fail(width === 160, `Com "não", a imagem devia ser a de 160: ${width}`)
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
+  await waitFor('editor', '!!document.querySelector(".flow")', 60)
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(pick))}], 'logica.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+  await waitFor('nós da Logic no editor', 'document.querySelectorAll(".react-flow__node").length === 11', 20)
+  await sleep(800)
+  fail(!(await js('!!document.querySelector(".flow-need")')) && (await js('document.querySelectorAll(".react-flow__edge").length')) === 11, `O editor perdeu ligações da Logic: ${await js('document.querySelectorAll(".react-flow__edge").length')} de 11`)
+  await js(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`)
+  await waitFor('a escolha no nó', `(t => t.includes('sim 日本 é') && t.includes('não'))([...document.querySelectorAll('.fnode-text')].map(p => p.innerText))`, 60)
+  await sleep(600)
+  await shot('packs-12-logica-editor')
+  console.log(`Logic: ${logic.nodes.length} nós, os da lista; bibliotecas iguais; comparou e escolheu texto e imagem; no editor, 11 nós e 11 ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das cinco.
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das seis.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -350,7 +386,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -360,6 +396,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(logicRow, 'Remover')
+  await waitFor('aviso de remover', `!!${logicRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${logicRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, logicRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', LOGIC)) && pip('freeze') === freezeBefore && !(await nodesOf(LOGIC)).length && (await nodesOf(SAVER)).length === saver.nodes.length, 'Remover a Logic mexeu em mais do que ela.')
 
   await press(saverRow, 'Remover')
   await waitFor('aviso de remover', `!!${saverRow}.querySelector('.ext-confirm')`, 5)

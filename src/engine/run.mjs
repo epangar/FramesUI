@@ -107,7 +107,8 @@ export async function startEngine({ home = framesHome(), log = console.log, extr
   // Placa AMD: sem a biblioteca de convoluções dela (MIOpen), que o motor desliga por padrão, montar um vídeo do LTX pede uns
   // 26 GB, derruba o motor e trava o driver da placa; com ela, 6 a 12 GB. Custa uns 8 s na primeira geração depois de ligar.
   // Nível 3: só erros; os avisos dela são dezenas por imagem e tirariam os erros de verdade do diagnóstico.
-  const env = { COMFYUI_ENABLE_MIOPEN: '1', MIOPEN_LOG_LEVEL: '3', ...process.env }
+  // A saída é lida em UTF-8 aqui embaixo: no alfabeto do Windows, um nó que imprime uma letra de fora dele (日) derruba a geração.
+  const env = { COMFYUI_ENABLE_MIOPEN: '1', MIOPEN_LOG_LEVEL: '3', ...process.env, PYTHONIOENCODING: 'utf-8' }
   const child = spawn(python, args, { cwd: engine, windowsHide: true, env })
   let exited = false
   let tail = ''

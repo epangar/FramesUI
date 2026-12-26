@@ -519,5 +519,29 @@
       "Width/Height Literal (Image Saver)",
       "Workflow Input Value (Image Saver)"
     ]
+  },
+  {
+    "id": "ComfyUI-Logic",
+    "repo": "theUpsider/ComfyUI-Logic",
+    "commit": "214cfba933291be224156d37bc30c25742076b44",
+    "date": "2025-06-13",
+    "license": "MIT",
+    "title": "Logic",
+    "description": "Decisions inside a workflow: compares two values, picks one of two results, and holds a number, a text or a yes/no.",
+    "notes": [
+      "If ANY return A else B runs both sides before choosing: the one left out still takes its time.",
+      "DebugPrint shows nothing on screen. To see a value, use Preview as Text."
+    ],
+    "bytes": 10184,
+    "digest": "sha256:ab3e6d3067b4aa1b5d5b57605b85106c83fe44db51d25bd987435b4239a58b18",
+    "nodes": [
+      "Bool-🔬",
+      "Compare-🔬",
+      "DebugPrint-🔬",
+      "Float-🔬",
+      "If ANY return A else B-🔬",
+      "Int-🔬",
+      "String-🔬"
+    ]
   }
 ]
