@@ -36,6 +36,8 @@ const PROMPT = 'comfyui-prompt-control'
 const prompter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === PROMPT))
 const KREA = 'comfyui-krea2edit'
 const krea = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === KREA))
+const WEIGHT = 'ComfyUI_ADV_CLIP_emb'
+const weigher = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === WEIGHT))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -546,23 +548,25 @@ try {
   // A Prompt Control: o que muda no meio da geração, lido nas instruções que vão ao modelo. O leitor de texto é um CLIP-L em zeros,
   // feito na hora e rodando no processador: o que se confere são os trechos e as marcas, não o que ele entendeu.
   const promptRow = `document.getElementById('ext-${PROMPT}')`
-  /** Um .safetensors com estas camadas: em zero (o disco não grava os zeros) ou, com `dice`, com números sorteados sempre iguais. @param {string} file @param {[string, ...number[]][]} layers @param {boolean} [dice] */
-  const blankModel = (file, layers, dice) => {
+  /** Um .safetensors com estas camadas: em zero (o disco não grava os zeros), menos as `dice` primeiras, com números sorteados sempre iguais. @param {string} file @param {[string, ...number[]][]} layers @param {number} [dice] */
+  const blankModel = (file, layers, dice = 0) => {
     let at = 0
     const head = Object.fromEntries(layers.map(([k, ...shape]) => [k, { dtype: dice ? 'F32' : 'F16', shape, data_offsets: [at, (at += shape.reduce((a, b) => a * b, dice ? 4 : 2))] }]))
     const json = Buffer.from(JSON.stringify(head)), size = Buffer.alloc(8)
     size.writeBigUInt64LE(BigInt(json.length))
     mkdirSync(path.dirname(file), { recursive: true })
     let seed = 7
-    const values = new Float32Array(dice ? at / 4 : 0).map(() => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - 0.5) / 5)
+    const values = new Float32Array(layers.slice(0, dice).reduce((n, [, ...shape]) => n + shape.reduce((a, b) => a * b), 0)).map(() => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - 0.5) / 5)
     writeFileSync(file, Buffer.concat([size, json, Buffer.from(values.buffer)]))
     truncateSync(file, 8 + json.length + at)
   }
   const pair = (/** @type {string} */ k, /** @type {number[]} */ ...shape) => /** @type {[string, ...number[]][]} */ ([[`${k}.weight`, ...shape], [`${k}.bias`, shape[0]]])
-  blankModel(path.join(data, 'models', 'text_encoders', 'prova.safetensors'), [
+  /** @type {[string, ...number[]][]} */
+  const clipL = [
     ['text_model.embeddings.token_embedding.weight', 49408, 768], ['text_model.embeddings.position_embedding.weight', 77, 768], ...pair('text_model.final_layer_norm', 768), ['text_projection.weight', 768, 768],
     ...Array.from({ length: 12 }, (_, n) => `text_model.encoder.layers.${n}`).flatMap(k => [...pair(`${k}.layer_norm1`, 768), ...pair(`${k}.layer_norm2`, 768), ...['q', 'k', 'v', 'out'].flatMap(a => pair(`${k}.self_attn.${a}_proj`, 768, 768)), ...pair(`${k}.mlp.fc1`, 3072, 768), ...pair(`${k}.mlp.fc2`, 768, 3072)]),
-  ])
+  ]
+  blankModel(path.join(data, 'models', 'text_encoders', 'prova.safetensors'), clipL)
   blankModel(path.join(data, 'models', 'loras', 'prova.safetensors'), [['lora_te_text_model_encoder_layers_0_mlp_fc1.lora_down.weight', 4, 768], ['lora_te_text_model_encoder_layers_0_mlp_fc1.lora_up.weight', 3072, 4]])
   await press(promptRow, 'Instalar')
   await waitFor('aviso', `!!${promptRow}.querySelector('.ext-confirm')`, 5)
@@ -628,7 +632,7 @@ try {
     ...pair('first', F, 64), ['blocks.0.mod.lin', 6 * F], ...block('blocks.0', F, 128), ...pair('tmlp.0', F, 256), ...pair('tmlp.2', F, F), ...pair('tproj.1', F * 6, F),
     ...[0, 1].flatMap(n => [...block(`txtfusion.layerwise_blocks.${n}`, T, 16), ...block(`txtfusion.refiner_blocks.${n}`, T, 16)]), ['txtfusion.projector.weight', 1, 4],
     ['txtmlp.0.scale', T], ...pair('txtmlp.1', F, T), ...pair('txtmlp.3', F, F), ['last.norm.scale', F], ...pair('last.linear', 64, F), ['last.modulation.lin', 2, F],
-  ], true)
+  ], Infinity)
   blankModel(path.join(data, 'models', 'text_encoders', 'prova-g.safetensors'), [
     ['text_model.embeddings.token_embedding.weight', 49408, 1280], ['text_model.embeddings.position_embedding.weight', 77, 1280], ...pair('text_model.final_layer_norm', 1280), ['text_projection.weight', 1280, 1280],
     ...Array.from({ length: 32 }, (_, n) => `text_model.encoder.layers.${n}`).flatMap(k => [...pair(`${k}.layer_norm1`, 1280), ...pair(`${k}.layer_norm2`, 1280), ...['q', 'k', 'v', 'out'].flatMap(a => pair(`${k}.self_attn.${a}_proj`, 1280, 1280)), ...pair(`${k}.mlp.fc1`, 5120, 1280), ...pair(`${k}.mlp.fc2`, 1280, 5120)]),
@@ -664,7 +668,59 @@ try {
   console.log(`Krea 2 Edit: ${krea.nodes.length} nós, os da lista; bibliotecas iguais; duas fotos, força, posição e duas juntas mudam o resultado; o fluxo do autor abre com as ${links} ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das onze.
+  // A Advanced CLIP Text Encode: o peso de cada palavra, lido nas instruções que vão ao modelo. O leitor é um CLIP-L com números sorteados
+  // só nas palavras e na saída: as camadas do meio, em zero, deixam cada palavra passar como entrou.
+  await openList()
+  const weightRow = `document.getElementById('ext-${WEIGHT}')`
+  blankModel(path.join(data, 'models', 'text_encoders', 'prova-l.safetensors'), clipL, 5)
+  await press(weightRow, 'Instalar')
+  await waitFor('aviso', `!!${weightRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${weightRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, weightRow)
+  await js(`${weightRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-23-peso')
+  fail(JSON.stringify(await nodesOf(WEIGHT)) === JSON.stringify([...weigher.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Advanced CLIP Text Encode não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(WEIGHT)}`)
+  const reader = { class_type: 'CLIPLoader', inputs: { clip_name: 'prova-l.safetensors', type: 'stable_diffusion', device: 'cpu' } }
+  const both = { class_type: 'DualCLIPLoader', inputs: { clip_name1: 'prova-l.safetensors', clip_name2: 'prova-g.safetensors', type: 'sdxl', device: 'cpu' } }
+  const said = 'a (red:1.4) cat, (blurry sky:0.6)'
+  const common = (/** @type {string} */ from, /** @type {string} */ text) => ({ class_type: 'CLIPTextEncode', inputs: { clip: [from, 0], text } })
+  const rule = (/** @type {string} */ weight_interpretation, token_normalization = 'none') => ({ class_type: 'BNK_CLIPTextEncodeAdvanced', inputs: { clip: ['l', 0], text: said, token_normalization, weight_interpretation } })
+  const duo = (/** @type {string} */ text_l, /** @type {number} */ balance) => ({ class_type: 'BNK_CLIPTextEncodeSDXLAdvanced', inputs: { clip: ['x', 0], text_l, text_g: said, token_normalization: 'none', weight_interpretation: 'comfy', balance } })
+  const rules = { comfy: rule('comfy'), a1111: rule('A1111'), compel: rule('compel'), mais: rule('comfy++'), menos: rule('down_weight'), media: rule('comfy', 'mean'), tamanho: rule('A1111', 'length') }
+  const weighed = {
+    ...rules, comum: common('l', said), liso: common('l', 'a red cat, blurry sky'), dois: common('x', said), meio: duo(said, 0.5), soG: duo(said, 1),
+    medidas: { class_type: 'BNK_AddCLIPSDXLParams', inputs: { conditioning: ['comum', 0], width: 1152, height: 896, crop_w: 0, crop_h: 8, target_width: 1024, target_height: 768 } },
+    refino: { class_type: 'BNK_AddCLIPSDXLRParams', inputs: { conditioning: ['comum', 0], width: 1152, height: 896, ascore: 6.5 } },
+  }
+  const scale = await run({ l: reader, x: both, ...weighed, ...Object.fromEntries(Object.keys(weighed).map(id => [`${id}0`, see(id)])) })
+  fail(scale.ok && !Object.keys(scale.nodeErrors ?? {}).length, `A Advanced CLIP Text Encode não rodou: ${JSON.stringify(scale).slice(0, 900)}`)
+  const words = (/** @type {string} */ id) => String(scale.texts[`${id}0`][0])
+  /** As três primeiras linhas (começo, "a", "red"), só o primeiro número de cada. @param {string} id */
+  const firsts = id => [...words(id).split("'pooled_output'")[0].matchAll(/\[\s*(-?[\d.]+(?:e[-+]\d+)?),/g)].slice(0, 3).map(m => Number(m[1]))
+  const near = (/** @type {number[]} */ a, /** @type {number[]} */ b) => a.length === 3 && a.every((v, i) => Math.abs(v - b[i]) < 2e-4)
+  fail(near(firsts('comfy'), firsts('comum')) && words('meio') === words('dois') && words('soG') !== words('dois'), `Sem mudar a regra, o resultado devia ser o do nó comum: ${firsts('comfy')} contra ${firsts('comum')}`)
+  const [even, strong] = [firsts('liso'), firsts('a1111')], ratio = strong[2] / even[2] / (strong[1] / even[1])
+  fail(Math.abs(ratio - 1.4) < 0.02, `O peso 1,4 chegou como ${ratio}: ${strong} contra ${even}`)
+  fail(new Set(Object.keys(rules).map(words)).size === Object.keys(rules).length && !Object.keys(weighed).some(id => /\bnan\b/.test(words(id))), 'Duas regras de peso deram o mesmo resultado, ou um número se perdeu.')
+  fail(/'width': 1152, 'height': 896, 'crop_w': 0, 'crop_h': 8, 'target_width': 1024, 'target_height': 768/.test(words('medidas')) && words('refino').includes("'aesthetic_score': 6.5"), `As medidas do SDXL não chegaram: ${words('medidas').slice(-200)}`)
+  const uneven = await run({ x: both, d: duo('cat '.repeat(90), 0.5), o: see('d') })
+  fail(!uneven.ok, 'A nota sobre os dois textos de tamanho diferente não vale mais: rodou.')
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
+  await waitFor('editor', '!!document.querySelector(".flow")', 60)
+  const asked = { 1: reader, 2: { ...rule('A1111', 'mean'), inputs: { ...rule('A1111', 'mean').inputs, clip: ['1', 0] } }, 3: { class_type: 'BNK_AddCLIPSDXLParams', inputs: { ...weighed.medidas.inputs, conditioning: ['2', 0] } }, 4: see('3') }
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(asked))}], 'peso.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+  await waitFor('nós da Advanced CLIP Text Encode no editor', 'document.querySelectorAll(".react-flow__node").length === 4', 20)
+  await sleep(800)
+  fail(!(await js('!!document.querySelector(".flow-need")')) && (await js('document.querySelectorAll(".react-flow__edge").length')) === 3, 'O editor perdeu ligações da Advanced CLIP Text Encode.')
+  await js(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`)
+  await waitFor('as medidas no nó', `[...document.querySelectorAll('.fnode-text')].some(p => p.innerText.includes("'crop_h': 8"))`, 60)
+  await sleep(600)
+  await shot('packs-24-peso-editor')
+  console.log(`Advanced CLIP Text Encode: ${weigher.nodes.length} nós, os da lista; bibliotecas iguais; peso 1,4 chega como ${ratio.toFixed(3)}; 7 regras diferentes; sem regra, igual ao nó comum; medidas do SDXL; textos de tamanho diferente param com erro; no editor, 4 nós e 3 ligações`)
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das doze.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -673,7 +729,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -683,6 +739,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(weightRow, 'Remover')
+  await waitFor('aviso de remover', `!!${weightRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${weightRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, weightRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', WEIGHT)) && pip('freeze') === freezeBefore && !(await nodesOf(WEIGHT)).length && (await nodesOf(KREA)).length === krea.nodes.length, 'Remover a Advanced CLIP Text Encode mexeu em mais do que ela.')
 
   await press(kreaRow, 'Remover')
   await waitFor('aviso de remover', `!!${kreaRow}.querySelector('.ext-confirm')`, 5)
