@@ -20,6 +20,8 @@ const CROP = 'ComfyUI-Inpaint-CropAndStitch'
 const crop = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CROP))
 const DETAIL = 'ComfyUI-Detail-Daemon'
 const detail = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === DETAIL))
+const INPAINT = 'comfyui-inpaint-nodes'
+const inpaint = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === INPAINT))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -239,9 +241,72 @@ try {
   const sig = (/** @type {string} */ n) => (String(drawn.texts[n]).match(/\d+\.\d*/g) ?? []).map(Number)
   fail(JSON.stringify(sig('3')) === '[0.5,0.4,0.3,0.4,0.2,0]' && JSON.stringify(sig('9')) === '[1,0.8,0.6,0.4,0.2,0]', `A conta dos sigmas não confere: ${JSON.stringify(drawn.texts)}`)
   console.log('Detail Daemon: 5 nós, os da lista; curva desenhada; sigmas certos; entraram', added.join(', '))
+
+  // A Inpaint Nodes: a máscara cresce e encolhe na medida, o preenchimento e o desfoque só mexem dentro dela e a cor volta à da original.
+  // Os nós que pedem modelo ficam de fora; o preenchimento que pede a OpenCV tem de falhar com o motivo, como o cartão avisa.
+  const inpaintRow = `document.getElementById('ext-${INPAINT}')`
+  const withDetail = pip('freeze')
+  await press(inpaintRow, 'Instalar')
+  await waitFor('aviso', `!!${inpaintRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${inpaintRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, inpaintRow)
+  await js(`${inpaintRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-9-preparar')
+  fail(JSON.stringify(await nodesOf(INPAINT)) === JSON.stringify([...inpaint.nodes].sort()) && pip('freeze') === withDetail, `Os nós da Inpaint Nodes não são os da lista: ${await nodesOf(INPAINT)}`)
+  const hole = { x: 400, y: 300, w: 160, h: 100 }
+  const inp = (/** @type {string} */ type, inputs = {}) => ({ class_type: `INPAINT_${type}`, inputs })
+  const pic = (/** @type {string} */ id, /** @type {string} */ name) => ({ class_type: 'SaveImage', inputs: { images: [id, 0], filename_prefix: name } })
+  const base4 = {
+    1: { class_type: 'LoadImage', inputs: { image: 'foto.jpg' } },
+    2: { class_type: 'SolidMask', inputs: { value: 0, width: w, height: h } },
+    3: { class_type: 'SolidMask', inputs: { value: 1, width: hole.w, height: hole.h } },
+    4: { class_type: 'MaskComposite', inputs: { destination: ['2', 0], source: ['3', 0], x: hole.x, y: hole.y, operation: 'add' } }
+  }
+  const ready = await run({
+    ...base4,
+    5: inp('ExpandMask', { mask: ['4', 0], grow: 16, blur: 0, blur_type: 'gaussian' }), 6: inp('ShrinkMask', { mask: ['4', 0], shrink: 20, blur: 0, blur_type: 'box' }),
+    7: inp('MaskBoundingBox', { mask: ['5', 0] }), 8: inp('MaskBoundingBox', { mask: ['6', 0] }),
+    ...Object.fromEntries([['7', 0], ['7', 1], ['7', 2], ['7', 3], ['8', 0], ['8', 1], ['8', 2], ['8', 3]].map(([id, n], i) => [20 + i, see(String(id), Number(n))])),
+    9: inp('MaskedFill', { image: ['1', 0], mask: ['4', 0], fill: 'neutral', falloff: 0 }), 10: inp('MaskedBlur', { image: ['1', 0], mask: ['4', 0], blur: 65, falloff: 0 }),
+    11: { class_type: 'ImageScaleBy', inputs: { image: ['1', 0], upscale_method: 'nearest-exact', scale_by: 1 } },
+    12: { class_type: 'ImageBlend', inputs: { image1: ['1', 0], image2: ['13', 0], blend_factor: 0.3, blend_mode: 'normal' } }, 13: { class_type: 'EmptyImage', inputs: { width: w, height: h, batch_size: 1, color: 0xff4000 } },
+    14: inp('ColorMatch', { target: ['12', 0], reference: ['1', 0], exclude_mask: ['4', 0], strength: 1 }),
+    15: inp('ExpandMask', { mask: ['4', 0], grow: 0, blur: 31, blur_type: 'linear' }), 16: inp('StabilizeMask', { mask: ['15', 0], epsilon: 0.01 }), 17: inp('DenoiseToCompositingMask', { mask: ['16', 0], offset: 0.1, threshold: 0.2 }),
+    18: { class_type: 'MaskToImage', inputs: { mask: ['17', 0] } },
+    30: pic('11', 'original'), 31: pic('9', 'neutro'), 32: pic('10', 'desfoque'), 33: pic('12', 'tingida'), 34: pic('14', 'cor'), 35: pic('18', 'mascara')
+  })
+  fail(ready.ok && !Object.keys(ready.nodeErrors ?? {}).length, `Os nós da Inpaint Nodes falharam: ${JSON.stringify(ready).slice(0, 600)}`)
+  const boxes = [20, 21, 22, 23, 24, 25, 26, 27].map(n => Number(ready.texts[n][0]))
+  fail(String(boxes) === String([hole.x - 16, hole.y - 16, hole.w + 32, hole.h + 32, hole.x + 20, hole.y + 20, hole.w - 40, hole.h - 40]), `A máscara não cresceu ou encolheu na medida: ${boxes}`)
+  const made = Object.fromEntries(ready.results.map((/** @type {any} */ r) => [r.node, r.src]))
+  const seen = await js(`(async () => {
+    const px = async src => { const b = await createImageBitmap(await (await fetch(src)).blob()), c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return c.getImageData(0, 0, b.width, b.height).data }
+    const [o, neutral, blur, tint, color, mask] = await Promise.all(${JSON.stringify([30, 31, 32, 33, 34, 35].map(n => made[n]))}.map(px))
+    const r = { out: 0, blurOut: 0, grey: 0, blurIn: 0, before: 0, after: 0, mid: mask[(${hole.y + hole.h / 2} * ${w} + ${hole.x + hole.w / 2}) * 4], far: mask[0] }
+    let inside = 0
+    for (let i = 0, p = 0; i < o.length; i += 4, p++) {
+      const x = p % ${w}, y = (p - x) / ${w}, hit = x >= ${hole.x} && x < ${hole.x + hole.w} && y >= ${hole.y} && y < ${hole.y + hole.h}
+      if (hit) inside++
+      for (let c = i; c < i + 3; c++) {
+        if (hit) { r.grey = Math.max(r.grey, Math.abs(neutral[c] - 127)); r.blurIn += Math.abs(blur[c] - o[c]) }
+        else { r.out = Math.max(r.out, Math.abs(neutral[c] - o[c])); r.blurOut += blur[c] !== o[c] }
+        r.before += Math.abs(tint[c] - o[c]); r.after += Math.abs(color[c] - o[c])
+      }
+    }
+    const n = o.length / 4 * 3
+    return { ...r, blurIn: r.blurIn / inside / 3, before: r.before / n, after: r.after / n }
+  })()`)
+  console.log('preparar a parte mascarada:', JSON.stringify(seen))
+  // O preenchimento soma e tira 0,5 de tudo: ao gravar em 8 bits, um pixel de fora pode cair um nível.
+  fail(seen.out <= 1 && seen.blurOut === 0 && seen.grey <= 1 && seen.blurIn > 0.5, 'O preenchimento ou o desfoque mexeu fora da máscara, ou não mexeu dentro.')
+  fail(seen.after < seen.before / 4 && seen.mid === 255 && seen.far === 0, 'A cor não voltou à da original, ou a máscara de colagem saiu errada.')
+  const telea = await run({ ...base4, 5: inp('MaskedFill', { image: ['1', 0], mask: ['4', 0], fill: 'telea', falloff: 0 }), 6: pic('5', 'telea') })
+  fail(!telea.ok && /cv2/.test(JSON.stringify(telea)), `O preenchimento telea sem a OpenCV devia falhar com o motivo: ${JSON.stringify(telea).slice(0, 300)}`)
+  console.log('Inpaint Nodes: 15 nós, os da lista; bibliotecas iguais; telea sem a OpenCV falha com o motivo')
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das três.
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das quatro.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -250,7 +315,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -260,6 +325,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(inpaintRow, 'Remover')
+  await waitFor('aviso de remover', `!!${inpaintRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${inpaintRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, inpaintRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', INPAINT)) && pip('freeze') === withDetail && !(await nodesOf(INPAINT)).length && (await nodesOf(DETAIL)).length === detail.nodes.length, 'Remover a Inpaint Nodes mexeu em mais do que ela.')
 
   await press(detailRow, 'Remover')
   await waitFor('aviso de remover', `!!${detailRow}.querySelector('.ext-confirm')`, 5)
