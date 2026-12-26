@@ -27,6 +27,8 @@ Three nodes of rgthree need no extension. **Seed** opens as a normal number, **P
 
 The nodes of mxToolkit need no extension either. **Seed** and the **Slider** nodes open as normal numbers (**Slider 2D** as two, X and Y), and **mxReroute** as a reroute. **Stop** becomes a plain connection: FramesUI tells you, and the workflow runs to the end without pausing there.
 
+Use Everywhere needs no extension either. Its nodes send a value to other nodes with no visible wire, and FramesUI draws those connections when it opens the workflow, following the same rules (title, input, group, color and priority). The nodes that only send are gone after that, so a node you add later is connected by hand. When two of them send to the same input with the same priority, nothing is connected, as in the original: FramesUI marks the input as missing when you run.
+
 A node the engine does not have keeps its values and connections. Saving the workflow does not lose them, and they fill in when you install the extension and open the workflow again.
 
 FramesUI does not install packs outside that list, because they are programs that run on your computer. If a workflow needs one, look for a version of it without that node, or swap the node for one from the engine.
