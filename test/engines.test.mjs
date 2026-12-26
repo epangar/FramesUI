@@ -1,12 +1,14 @@
 // Frames Engine (docs/frames-engine.md): o app aceita os dois motores (fase 3) e, sem a chave FRAMES_ENGINE, escolhe
 // sozinho, com o ComfyUI de reserva para quem veio de antes da troca (fase 5).
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { noteLibraries, librariesStale } from '../src/engine/extensions.mjs'
-import { activateStaged, autoEngine, comfyUsable, ENGINE_TAG, engineForced, engineId, engineKind, engineLabel, ENGINES, enginePaths, engineVersion, installPlan, isInstalled, markSwitchFailed, NEED_GB, needsAside, rollbackEngine, switchBack, switchFailed } from '../src/engine/install.mjs'
+import { activateStaged, autoEngine, cloneEngine, comfyUsable, ENGINE_TAG, engineForced, engineId, engineKind, engineLabel, ENGINES, enginePackage, enginePaths, engineVersion, installPlan, isInstalled, markSwitchFailed, NEED_GB, needsAside, rollbackEngine, switchBack, switchFailed } from '../src/engine/install.mjs'
 
 /** Disco com espaço de sobra (a troca não depende do disco de quem roda o teste). */
 const PLENTY = 1000 * 2 ** 30
@@ -153,20 +155,52 @@ test('sem a chave, as pastas e o plano seguem a pasta que recebem, não a pasta 
 test('o ComfyUI continua exatamente como antes (mesma versão, endereços e pasta)', () => {
   assert.equal(ENGINE_TAG, 'v0.48.0')
   assert.deepEqual(
-    { tag: ENGINES.comfy.tag, repo: ENGINES.comfy.repo, zip: ENGINES.comfy.zip, dir: ENGINES.comfy.dir, extensions: ENGINES.comfy.extensions },
-    { tag: 'v0.48.0', repo: 'https://github.com/Comfy-Org/ComfyUI.git', zip: 'https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/v0.48.0.zip', dir: 'engine', extensions: 'extensions' },
+    { tag: ENGINES.comfy.tag, commit: ENGINES.comfy.commit, repo: ENGINES.comfy.repo, dir: ENGINES.comfy.dir, extensions: ENGINES.comfy.extensions },
+    { tag: 'v0.48.0', commit: '96489a738aa2b10cf8505d63348543d5d9e0595a', repo: 'https://github.com/Comfy-Org/ComfyUI.git', dir: 'engine', extensions: 'extensions' },
   )
   assert.equal(engineId('comfy'), 'v0.48.0', 'o histórico guarda a mesma versão de sempre')
 })
 
-test('o Frames Engine: repositório, zip da mesma tag, pasta e pasta de extensões próprias', () => {
+test('o Frames Engine: repositório, pacote do commit fixado, pasta e pasta de extensões próprias', () => {
   const f = ENGINES.frames
   assert.equal(f.repo, 'https://github.com/joshsegatt/frames-engine.git')
-  assert.equal(f.zip, `https://github.com/joshsegatt/frames-engine/archive/refs/tags/${f.tag}.zip`, 'git e zip trazem a mesma versão')
+  assert.match(f.commit, /^[0-9a-f]{40}$/)
+  assert.equal(enginePackage(f, 'win32'), `https://github.com/joshsegatt/frames-engine/archive/${f.commit}.zip`, 'o pacote é o do commit: uma tag movida não muda o que se baixa')
+  assert.equal(enginePackage(f, 'linux'), `https://github.com/joshsegatt/frames-engine/archive/${f.commit}.tar.gz`)
   assert.match(f.tag, /^v\d+\.\d+\.\d+$/)
   assert.notEqual(f.dir, ENGINES.comfy.dir)
   assert.notEqual(f.extensions, ENGINES.comfy.extensions)
   assert.equal(engineId('frames'), `frames-${f.tag}`)
+})
+
+test('git clone do motor: só vale o commit fixado; com a tag movida, a pasta clonada some', async () => {
+  const base = mkdtempSync(path.join(os.tmpdir(), 'frames-clone-'))
+  try {
+    const from = path.join(base, 'origem')
+    const to = path.join(base, 'engine')
+    const git = (/** @type {string[]} */ ...args) => execFileSync('git', ['-C', from, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8', stdio: 'pipe' }).trim()
+    mkdirSync(from)
+    git('init', '-q')
+    writeFileSync(path.join(from, 'main.py'), 'print(1)')
+    git('add', '.')
+    git('commit', '-qm', 'um')
+    git('tag', '-a', 'v1', '-m', 'v1') // anotada, como as do Frames Engine: a tag tem um número próprio, e o que vale é o do commit
+    const source = { tag: 'v1', commit: git('rev-parse', 'HEAD'), repo: pathToFileURL(from).href }
+    assert.equal(await cloneEngine(source, to, () => {}), true)
+    assert.equal(existsSync(path.join(to, 'main.py')), true)
+    rmSync(to, { recursive: true, force: true })
+
+    writeFileSync(path.join(from, 'main.py'), 'print("outro")')
+    git('commit', '-qam', 'dois')
+    git('tag', '-f', 'v1')
+    /** @type {string[]} */
+    const lines = []
+    assert.equal(await cloneEngine(source, to, l => lines.push(l)), false)
+    assert.equal(existsSync(to), false, 'o código que não é o fixado não fica no disco')
+    assert.match(lines.at(-1) ?? '', /downloading that commit instead/)
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
 })
 
 test('pastas: cada motor na sua, os dados são os mesmos', () => {
