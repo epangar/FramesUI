@@ -50,6 +50,8 @@ const LIGHT = 'ComfyUI-IC-Light-Native'
 const lighter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LIGHT))
 const CURVE = 'ComfyUI_SigmoidOffsetScheduler'
 const curver = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CURVE))
+const CUTOFF = 'ComfyUI_Cutoff'
+const cutter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CUTOFF))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -1048,7 +1050,54 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezoito.
+  // A Cutoff, num leitor de texto cuja primeira camada mistura as palavras (a prova-l deixa cada uma passar sozinha). O que sai tem de ser o
+  // pedido inteiro dentro da região e, fora dela, o pedido com a palavra trocada por "+", a marca que a extensão usa.
+  await openList()
+  const cutoffRow = `document.getElementById('ext-${CUTOFF}')`
+  blankModel(path.join(data, 'models', 'text_encoders', 'prova-mix.safetensors'), clipL, 21)
+  await press(cutoffRow, 'Instalar')
+  await waitFor('aviso', `!!${cutoffRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${cutoffRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, cutoffRow)
+  await js(`${cutoffRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-37-corte')
+  fail(JSON.stringify(await nodesOf(CUTOFF)) === JSON.stringify([...cutter.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Cutoff não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(CUTOFF)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const said = (/** @type {string} */ text) => node('CLIPTextEncode', { clip: ['c', 0], text })
+    const region = (/** @type {string} */ region_text, /** @type {string} */ target_text) => node('BNK_CutoffSetRegions', { clip_regions: ['b', 0], region_text, target_text, weight: 1 })
+    const close = (/** @type {string} */ from, mask_token = '') => node('BNK_CutoffRegionsToConditioning', { clip_regions: [from, 0], mask_token, strict_mask: 1, start_from_masked: 1 })
+    const base = { c: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'stable_diffusion', device: 'cpu' }), b: node('BNK_CutoffBasePrompt', { clip: ['c', 0], text: 'a red cat, a blue dog' }) }
+    const got = await run({
+      ...base, inteiro: said('a red cat, a blue dog'), inteiro0: see('inteiro'), trocado: said('a + cat, a blue dog'), trocado0: see('trocado'), sem: close('b'), sem0: see('sem'),
+      r: region('a red cat', 'red'), corte: close('r'), corte0: see('corte'), r1: region('a red cat', 'green'), fora: close('r1'), fora0: see('fora'),
+    })
+    /** As linhas que a tela mostra: as seis primeiras palavras e as seis últimas, com doze números cada; a região vai até a quarta. @param {string} k */
+    const rows = k => (String(got.texts?.[`${k}0`]?.[0]).match(/\[[^[\]]*\.\d*[^[\]]*\]/g) ?? []).slice(0, 12).map(r => (r.match(/-?\d+\.\d*(?:e[+-]\d+)?/g) ?? []).map(Number))
+    const same = (/** @type {number[][]} */ a, /** @type {number[][]} */ b) => a.length > 0 && a.length === b.length && a.every((r, i) => r.length === b[i].length && r.every((v, j) => Math.abs(v - b[i][j]) <= 2e-4 * Math.max(1, Math.abs(v))))
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && ['inteiro', 'trocado', 'sem', 'corte', 'fora'].every(k => rows(k).length === 12 && rows(k).every(r => r.length === 12)), `A Cutoff não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(!same(rows('inteiro').slice(4), rows('trocado').slice(4)), 'O leitor em miniatura não mistura as palavras: a prova da Cutoff não prova nada.')
+    fail(same(rows('sem'), rows('inteiro')) && same(rows('fora'), rows('inteiro')), 'Sem região, ou com palavra que não está no pedido, a Cutoff não deu o mesmo que o motor.')
+    fail(same(rows('corte').slice(0, 4), rows('inteiro').slice(0, 4)) && same(rows('corte').slice(4), rows('trocado').slice(4)), 'A Cutoff não prendeu a cor na região dela.')
+    const empty = await run({ ...base, r: region('a red cat', ''), x: close('r'), x0: see('x') })
+    const token = await run({ ...base, r: region('a red cat', 'red'), x: close('r', 'x'), x0: see('x') })
+    fail(!empty.ok && !token.ok, 'O campo vazio ou o mask_token da Cutoff não param mais: a nota do cartão ficou velha.')
+    // No editor, uma das imagens do autor, com o fluxo dentro dela.
+    const png = readFileSync(path.join(data, 'custom_nodes', CUTOFF, 'examples', 'ComfyUI_00671_.png')).toString('base64')
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob('${png}'), c => c.charCodeAt(0))], 'corte.png', { type: 'image/png' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Cutoff no editor', `document.querySelectorAll('.react-flow__node-frames').length === 17 && /Cutoff/.test(document.querySelector('.flow').innerText)`, 20)
+    await sleep(800)
+    const has = await js('document.querySelectorAll(".react-flow__edge").length')
+    fail(has === 22, `O editor perdeu ligações do fluxo da Cutoff: ${has} de 22`)
+    await shot('packs-38-corte-editor')
+    console.log(`Cutoff: ${cutter.nodes.length} nós, os da lista; bibliotecas iguais; a cor fica na região dela, igual ao pedido montado à mão; sem região, igual ao motor; campo vazio e mask_token param, como o cartão diz; a imagem do autor abre com as ${has} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezenove.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -1057,7 +1106,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}, ${cutoffRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -1067,6 +1116,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(cutoffRow, 'Remover')
+  await waitFor('aviso de remover', `!!${cutoffRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${cutoffRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, cutoffRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', CUTOFF)) && pip('freeze') === freezeBefore && !(await nodesOf(CUTOFF)).length && (await nodesOf(CURVE)).length === curver.nodes.length, 'Remover a Cutoff mexeu em mais do que ela.')
 
   await press(curveRow, 'Remover')
   await waitFor('aviso de remover', `!!${curveRow}.querySelector('.ext-confirm')`, 5)

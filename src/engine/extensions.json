@@ -858,5 +858,27 @@
     "nodes": [
       "SigmoidOffsetScheduler"
     ]
+  },
+  {
+    "id": "ComfyUI_Cutoff",
+    "repo": "BlenderNeko/ComfyUI_Cutoff",
+    "commit": "6c1b1248cbd336000ab1faf779ca603abd560904",
+    "date": "2024-04-09",
+    "license": "GPL-3.0",
+    "title": "Cutoff",
+    "description": "Keeps each colour or detail on its own part of the prompt: in \"a red cat, a blue dog\", the red stays with the cat.",
+    "notes": [
+      "Made for Stable Diffusion 1.5 and SDXL. The author says it worked less well with SDXL.",
+      "Write the region and its words exactly as they are in the prompt: what is not found is ignored without a warning, and an empty field stops with an error.",
+      "With Stable Diffusion 1.5, leave mask_token empty: with anything in it, it stops with an error."
+    ],
+    "bytes": 6558626,
+    "digest": "sha256:1b16ba9373a5fee39b3f9fd381f1cd3f6774cc5156e76b251f9d7d60be283b3f",
+    "nodes": [
+      "BNK_CutoffBasePrompt",
+      "BNK_CutoffRegionsToConditioning",
+      "BNK_CutoffRegionsToConditioning_ADV",
+      "BNK_CutoffSetRegions"
+    ]
   }
 ]
