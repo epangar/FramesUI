@@ -27,6 +27,7 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Prompt Control** | Changes the prompt and the LoRAs while the image is made, from the text itself, and gives each part of the image its own prompt |
 | **Krea 2 Edit** | Edits a photo from a written instruction with the Krea 2 model. The model and its edit LoRA are downloaded apart |
 | **Advanced CLIP Text Encode** | Sets how much each word of the prompt counts, with the weight rules of other apps. For SD 1.5 and SDXL |
+| **Krea 2 Ostris Edit** | Runs the Krea 2 edit LoRAs trained with ai-toolkit, with up to three photos. The model and the LoRA are downloaded apart |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
 
