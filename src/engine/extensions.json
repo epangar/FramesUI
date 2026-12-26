@@ -430,5 +430,38 @@
       "LyingSigmaSampler",
       "MultiplySigmas"
     ]
+  },
+  {
+    "id": "comfyui-inpaint-nodes",
+    "repo": "Acly/comfyui-inpaint-nodes",
+    "commit": "c0801942cf3c1ccdd5d56cf338d8b2b479572999",
+    "date": "2026-12-10",
+    "license": "GPL-3.0",
+    "title": "Inpaint Nodes",
+    "description": "Prepares the masked part before redoing it: grows and softens the mask, fills or blurs what is under it, and matches the colors afterwards. Also has the Fooocus (SDXL) and Krea 2 inpaint nodes.",
+    "notes": [
+      "The LaMa, MAT and Fooocus nodes need model files that don't come with it: put them in data/models/inpaint, inside FramesUI's data folder. The MAT part is only for non-commercial use.",
+      "The telea and navier-stokes fills only work with KJNodes or Video Helper Suite also installed. The neutral fill and the blur work without them.",
+      "Color Match (Masked) shows its mask input as optional, but it needs a mask connected to run."
+    ],
+    "bytes": 5551695,
+    "digest": "sha256:75374e92b7f0c13ad756f91a67a7573ee026837ecc7d34139440e91e92f8c7e7",
+    "nodes": [
+      "INPAINT_ApplyFooocusInpaint",
+      "INPAINT_ColorMatch",
+      "INPAINT_DenoiseToCompositingMask",
+      "INPAINT_ExpandMask",
+      "INPAINT_InpaintWithModel",
+      "INPAINT_Krea2InpaintModelPatch",
+      "INPAINT_LoadFooocusInpaint",
+      "INPAINT_LoadInpaintModel",
+      "INPAINT_MaskBoundingBox",
+      "INPAINT_MaskedBlur",
+      "INPAINT_MaskedFill",
+      "INPAINT_ShrinkMask",
+      "INPAINT_StabilizeMask",
+      "INPAINT_TextEncodeKrea2Inpaint",
+      "INPAINT_VAEEncodeInpaintConditioning"
+    ]
   }
 ]

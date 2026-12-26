@@ -18,6 +18,7 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Custom Scripts** | Math and text nodes: show, join and save text |
 | **Inpaint Crop and Stitch** | Redoes only the masked part of an image, at the size you choose |
 | **Detail Daemon** | More or less fine detail in the image, in workflows with a custom sampler |
+| **Inpaint Nodes** | Prepares the masked part before redoing it: grows the mask, fills or blurs under it, matches the colors |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
 
