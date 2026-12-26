@@ -88,16 +88,17 @@ const FIT_PADDING = { top: 76, bottom: 76, left: 32, right: 32 }
 // Fluxo que não cabe inteiro: ao abrir, o começo a 90% (texto com pelo menos 11 px); no botão "Ajustar à tela", a 60%, que mostra mais.
 const START = 0.9
 const START_WIDE = 0.6
-/** Enquadra o fluxo pela regra de `framed`. */
+/** Enquadra o fluxo pela regra de `framed`; false quando ainda não dá (sem nós, ou a tela do editor sem tamanho). */
 function useFrame() {
   const flow = useReactFlow()
   const { viewportStore } = useReactFlowStoreApi()
   return (zoom: number, duration: number) => {
     const boxes = flow.getNodes().map(n => flow.getNodesBounds([n]))
-    if (!boxes.length) return
     const { width, height } = viewportStore.getState()
+    if (!boxes.length || !width || !height) return false
     const room = { width: width - FIT_PADDING.left - FIT_PADDING.right, height: height - FIT_PADDING.top - FIT_PADDING.bottom }
     void flow.fitBounds(framed(boxes, room, zoom), { padding: FIT_PADDING, duration })
+    return true
   }
 }
 
@@ -790,8 +791,8 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   const fitWhenMeasured = (ids: string[], tries = 0) => {
     const ns = flow.getNodes()
     const ready = ns.length === ids.length && ns.every(n => ids.includes(n.id) && n.measured?.width)
-    if (ready || tries > 60) frame(START, tries ? 300 : 0)
-    else requestAnimationFrame(() => fitWhenMeasured(ids, tries + 1))
+    if ((ready || tries > 60) && frame(START, tries ? 300 : 0)) return
+    if (tries <= 60) requestAnimationFrame(() => fitWhenMeasured(ids, tries + 1))
   }
   useEffect(() => fitWhenMeasured([...initial.groups.map(g => g.id), ...initial.nodes.map(n => n.id)]), []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1419,7 +1420,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
         { label: tr('Select all'), keys: 'Ctrl+A', run: selectAll },
         'line',
         { label: tr('New workflow'), run: newTab },
-        { label: tr('Fit to screen'), run: () => frame(START_WIDE, 400) },
+        { label: tr('Fit to screen'), run: () => void frame(START_WIDE, 400) },
       ]
     const picked = nodes.filter(n => n.selected)
     const real = realSelected()
