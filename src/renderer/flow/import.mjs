@@ -237,7 +237,7 @@ function mxNumbers(node, links) {
       id: k ? `${node.id}~${k + 1}` : node.id,
       type: float ? 'PrimitiveFloat' : 'PrimitiveInt',
       title: outs.length < 2 ? title || undefined : title ? `${title} (${'XY'[k]})` : 'XY'[k],
-      pos: [Number(node.pos?.[0]) || 0, (Number(node.pos?.[1]) || 0) + k * 120],
+      pos: [Number(node.pos?.[0]) || 0, (Number(node.pos?.[1]) || 0) + k * 150],
       inputs: [{ name: 'value' }],
       overrides: undefined,
       widgets_values: float ? [read(field)] : [read(field), 'fixed'],
