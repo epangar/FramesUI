@@ -1,6 +1,6 @@
 # Armadilhas do Frames
 
-- Electron + Node 26: o `postinstall` do Electron sai com código 0 mas extrai só `dist/locales` (o extrator de zip falha em silêncio). Conserto: extrair o zip de `%LOCALAPPDATA%\electron\Cache\*\electron-v*.zip` para `node_modules/electron/dist` com `Expand-Archive` e gravar `electron.exe` em `node_modules/electron/path.txt`.
+- Electron + Node 26: o yauzl 2 (leitor de zip do instalador do Electron) trava no primeiro arquivo e o `npm install` termina com código 0 e só `dist/locales`. Resolvido pelo `overrides` do yauzl no package.json (2026-12-27; `test/package.test.mjs` acusa). Pasta instalada antes disso: `npm install` e `node node_modules/electron/install.js`.
 - npm 11 bloqueia scripts de instalação: o Electron precisa de `npm install-scripts approve electron` (já registrado em `allowScripts` no package.json).
 - `Win32_VideoController.AdapterRAM` trava em 4 GB (campo de 32 bits). Para VRAM real, perguntar ao motor (`/system_stats`), não ao Windows.
 - git com `core.autocrlf=true` (padrão do Windows) troca LF por CRLF no checkout e quebra edições por texto exato. O `.gitattributes` fixa `eol=lf`; se reaparecer CRLF, rodar `git add --renormalize .`.

@@ -85,6 +85,9 @@
     "typescript": "^5.9.2",
     "vite": "^8.4.2"
   },
+  "overrides": {
+    "yauzl": "^3.4.0"
+  },
   "allowScripts": {
     "electron@39.8.10": true,
     "electron-winstaller": false
