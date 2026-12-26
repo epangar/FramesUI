@@ -32,7 +32,7 @@ The difference between the two scores is smaller than the margin of error (0.06)
 
 ## The Agent
 
-**What we do.** 136 requests in 8 languages, with conversation history, an open image, pins and requests the Agent should refuse or ask about. The plan has to choose the right tools with the right settings. A model needs 85% to be on the list.
+**What we do.** 141 requests in 8 languages (December 22; the file in the repository has grown a little since), with conversation history, an open image, pins and requests the Agent should refuse or ask about. The plan has to choose the right tools with the right settings. A model needs 85% to be on the list.
 
 | Model | Right plans | Time per plan |
 |---|---|---|

@@ -31,7 +31,7 @@ const PATHS = [
       </Transition>
       <div class="opening-text">
         <h1>AI images and video, on&nbsp;your own computer.</h1>
-        <p>No cloud, no subscription, no server queue. Your graphics card does the work, and what you make never leaves the PC.</p>
+        <p>Local by default, no subscription, no server queue. Your graphics card does the work, and what you make stays on your PC unless you choose a paid model.</p>
         <div class="actions">
           <a class="go" :href="DOWNLOAD">Download for Windows</a>
           <a class="more" :href="withBase('/guide/install')">Read the docs</a>

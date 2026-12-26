@@ -4,7 +4,7 @@ const REPO = 'https://github.com/joshsegatt/FramesUI'
 /** Endereço no ar. Mudar de domínio é trocar esta linha (e os links do README). */
 const SITE = 'https://joshsegatt.github.io/FramesUI/'
 const base = new URL(SITE).pathname
-const ABOUT = 'AI images and video on your own computer. No cloud, no subscription: your graphics card does the work.'
+const ABOUT = 'AI images and video on your own computer. Local by default, no subscription: your graphics card does the work.'
 
 export default defineConfig({
   base,

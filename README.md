@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>AI images and video on your own computer.</b><br>
-  No cloud, no subscription, no server queue: your graphics card does the work.
+  Local by default, no subscription, no server queue: your graphics card does the work.
 </p>
 
 <p align="center">

@@ -16,7 +16,7 @@ FramesUI is not affiliated with Comfy Org. What this page says about ComfyUI was
 
 ## Where ComfyUI is ahead
 
-- **Custom nodes.** Its registry lists more than 7,000 packs. FramesUI has 3, each one reviewed and pinned to a version. A workflow that depends on another pack opens in FramesUI and keeps its values, but does not run.
+- **Custom nodes.** Its registry lists more than 7,000 packs. FramesUI has a [short list](./extensions), each one reviewed and pinned to a version. A workflow that depends on another pack opens in FramesUI and keeps its values, but does not run.
 - **Computers.** ComfyUI runs on Windows, Linux and Macs with Apple Silicon, and supports Intel Arc and other cards. FramesUI runs on Windows, and on Linux in beta, with NVIDIA or AMD Radeon RX 7000 and 9000. On Windows, ComfyUI also lists the RX 6000 generation.
 - **New models.** Support arrives in ComfyUI first. FramesUI gets it when Frames Engine moves to that version.
 - **Subgraphs.** ComfyUI keeps groups of nodes folded into one. FramesUI opens them as normal nodes.
