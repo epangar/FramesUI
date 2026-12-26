@@ -471,3 +471,116 @@ test('mxToolkit sem a extensão: Seed, sliders, Stop e Reroute viram o que o mot
   const numbers = p => Object.values(p).filter(n => /^Primitive/.test(n.class_type)).map(n => n.inputs.value).sort()
   assert.deepEqual(numbers(again.prompt), numbers(prompt))
 })
+
+test('Use Everywhere sem a extensão: o que ela transmite vira ligação normal, pelas mesmas regras', () => {
+  const cat = { ...catalog, PrimitiveString: { ...catalog.PrimitiveStringMultiline, type: 'PrimitiveString' } }
+  const ue = (id, type, link, more = {}) => ({ id, type, pos: [0, 0], inputs: [link].flat().map(l => ({ name: 'anything', type: '*', link: l })), ...more })
+  const rules = (more = {}) => ({ properties: { ue_properties: { version: '7.5', widget_ue_connectable: {}, input_ue_unconnectable: {}, ...more } } })
+  const sampler = (id, more = {}) => ({ id, type: 'KSampler', pos: [0, 0], inputs: [['model', 'MODEL'], ['positive', 'CONDITIONING'], ['negative', 'CONDITIONING'], ['latent_image', 'LATENT']].map(([name, type]) => ({ name, type, link: null })), outputs: [{ name: 'LATENT', type: 'LATENT' }], widgets_values: [1, 'fixed', 20, 8, 'euler', 'simple', 1], ...more })
+  const base = (senders, more = {}) => ({
+    nodes: [
+      { id: 1, type: 'CheckpointLoaderSimple', pos: [0, 0], outputs: [{ name: 'MODEL', type: 'MODEL' }, { name: 'CLIP', type: 'CLIP' }, { name: 'VAE', type: 'VAE' }], widgets_values: ['x.safetensors'] },
+      { id: 2, type: 'CLIPTextEncode', pos: [0, 0], inputs: [{ name: 'clip', type: 'CLIP', link: null }], outputs: [{ name: 'CONDITIONING', type: 'CONDITIONING' }], widgets_values: ['a'] },
+      { id: 3, type: 'CLIPTextEncode', pos: [0, 0], inputs: [{ name: 'clip', type: 'CLIP', link: null }], outputs: [{ name: 'CONDITIONING', type: 'CONDITIONING' }], widgets_values: ['b'] },
+      { id: 4, type: 'EmptyLatentImage', pos: [0, 0], outputs: [{ name: 'LATENT', type: 'LATENT' }], widgets_values: [512, 512, 1] },
+      sampler(5),
+      { id: 6, type: 'VAEDecode', pos: [0, 0], inputs: [{ name: 'samples', type: 'LATENT', link: 1 }, { name: 'vae', type: 'VAE', link: null }], outputs: [{ name: 'IMAGE', type: 'IMAGE' }] },
+      { id: 7, type: 'SaveImage', pos: [0, 0], inputs: [{ name: 'images', type: 'IMAGE', link: 2 }], widgets_values: ['Frames'] },
+      ...senders,
+    ],
+    links: [[1, 5, 0, 6, 0, 'LATENT'], [2, 6, 0, 7, 0, 'IMAGE'], [3, 1, 0, 20, 0, '*'], [4, 1, 1, 20, 1, 'CLIP'], [5, 1, 2, 20, 2, 'VAE'], [6, 2, 0, 21, 0, 'CONDITIONING'], [7, 3, 0, 21, 1, 'CONDITIONING'], [8, 4, 0, 22, 0, 'LATENT']].filter(l => senders.some(n => n.id === l[3]) || l[0] < 3),
+    ...more,
+  })
+  const into = (flow, id) => Object.fromEntries(flow.edges.filter(e => e.target === id).map(e => [e.targetHandle.slice(2), `${e.source}.${e.sourceHandle.slice(1)}`]))
+  const triple = ue(20, 'Anything Everywhere3', [3, 4, 5])
+  const prompts = ue(21, 'Prompts Everywhere', [6, 7])
+  const latent = (more, mode) => ue(22, 'Anything Everywhere', 8, { ...more, mode: mode ?? 0 })
+
+  // O arquivo antigo inteiro: roda sem sobrar nó nem aviso.
+  const old = base([triple, prompts, latent({ properties: { group_restricted: false, color_restricted: false } }), { id: 23, type: 'Seed Everywhere', pos: [0, 0], outputs: [{ name: 'INT', type: 'INT' }], widgets_values: [77, 'randomize'] }])
+  old.nodes[4].inputs.push({ name: 'seed', type: 'INT', link: null, widget: { name: 'seed' } })
+  // Resto de uma execução: a entrada não aponta para ela.
+  old.links.push([90, 3, 0, 5, 1, 'CONDITIONING'], [91, 99, 0, 5, 9, 'INT'])
+  const flow = importFlow(old, cat)
+  assert.deepEqual(flow.warnings, [])
+  assert.deepEqual(into(flow, '5'), { model: '1.0', positive: '2.0', negative: '3.0', latent_image: '4.0', seed: '23.0' })
+  assert.deepEqual([into(flow, '2'), into(flow, '3'), into(flow, '6')], [{ clip: '1.1' }, { clip: '1.1' }, { samples: '5.0', vae: '1.2' }])
+  assert.deepEqual(flow.nodes.filter(n => Number(n.id) > 7).map(n => [n.id, n.type, n.title, n.values.value, n.random]), [['23', 'PrimitiveInt', 'Seed', 77, ['value']]])
+  const { prompt, errors } = toPrompt(flow.nodes, flow.edges, cat)
+  assert.deepEqual([errors, prompt['5'].inputs.seed], [{}, ['23', 0]])
+
+  // As regras de quem recebe: cada caso é o nó que transmite, o que muda no sampler e se ele liga.
+  const group = { groups: [{ title: 'Alta', bounding: [-50, -50, 400, 400] }] }
+  const far = { pos: [900, 900] }
+  for (const [name, sender, to, reaches, more] of [
+    ['sem regra', rules(), {}, true],
+    ['título', rules({ title_regex: 'KSam' }), {}, true],
+    ['título trocado', rules({ title_regex: 'KSam' }), { title: 'Outro' }, false],
+    ['título ao contrário', rules({ title_regex: 'KSam', title_regex_invert: true }), {}, false],
+    ['entrada', rules({ input_regex: '^samples$' }), {}, false],
+    ['regra inválida não filtra', rules({ title_regex: '(' }), {}, true],
+    ['mesma cor', { ...rules({ color_restricted: 1 }), color: '#222' }, { color: '#222' }, true],
+    ['outra cor', { ...rules({ color_restricted: 1 }), color: '#222' }, {}, false],
+    ['só fora da cor', { ...rules({ color_restricted: 2 }), color: '#222' }, {}, true],
+    ['mesmo grupo', rules({ group_restricted: 1 }), {}, true, group],
+    ['fora do grupo', rules({ group_restricted: 1 }), far, false, group],
+    ['só fora do grupo', rules({ group_restricted: 2 }), far, true, group],
+    ['nome do grupo', rules({ group_regex: 'Alta' }), {}, true, group],
+    ['nome de outro grupo', rules({ group_regex: 'Baixa' }), {}, false, group],
+    ['entrada que não aceita', rules(), rules({ input_ue_unconnectable: { latent_image: true } }), false],
+    ['nó que não aceita', rules(), { properties: { rejects_ue_links: true } }, false],
+  ]) {
+    const wf = base([latent(sender)], more)
+    Object.assign(wf.nodes[4], to)
+    assert.equal(into(importFlow(wf, cat), '5').latent_image, reaches ? '4.0' : undefined, name)
+  }
+  assert.equal(into(importFlow(base([latent({}, 4)]), cat), '5').latent_image, undefined, 'quem transmite está pulado')
+
+  // Duas transmissões: empate não liga nada, e a regra ou a prioridade decide.
+  const two = more => {
+    const wf = base([latent(), ue(24, 'Anything Everywhere', 9, more), { id: 25, type: 'EmptyLatentImage', pos: [0, 0], outputs: [{ name: 'LATENT', type: 'LATENT' }], widgets_values: [64, 64, 1] }])
+    wf.links.push([9, 25, 0, 24, 0, 'LATENT'])
+    return into(importFlow(wf, cat), '5').latent_image
+  }
+  assert.deepEqual([two(), two(rules({ title_regex: 'KSampler' })), two(rules({ priority: 50 })), two(rules({ priority: 1 }))], [undefined, '25.0', '25.0', '4.0'])
+
+  // Nó comum que transmite as próprias saídas, menos a desligada; campo só recebe se a pessoa deixou.
+  const own = base([])
+  Object.assign(own.nodes[0], { properties: { ue_convert: true, ue_properties: { version: '7.5', output_not_broadcasting: { VAE: true } } } })
+  const sent = importFlow(own, cat)
+  assert.deepEqual([into(sent, '5').model, into(sent, '2').clip, into(sent, '6').vae, sent.nodes.some(n => n.id === '1')], ['1.0', '1.1', undefined, true])
+  const text = allow => {
+    const wf = base([{ id: 26, type: 'Simple String', pos: [0, 0], outputs: [{ name: 'stringout', type: 'STRING' }], widgets_values: ['um gato'] }, ue(27, 'Anything Everywhere', 10)])
+    wf.links.push([10, 26, 0, 27, 0, 'STRING'])
+    wf.nodes[1].inputs.push({ name: 'text', type: 'STRING', link: null, widget: { name: 'text' } })
+    wf.nodes[1].properties = { ue_properties: { version: '7.5', widget_ue_connectable: allow } }
+    const got = importFlow(wf, cat)
+    return [into(got, '2').text, got.nodes.find(n => n.id === '26').values.value]
+  }
+  assert.deepEqual([text({ text: true }), text({})], [['26.0', 'um gato'], [undefined, 'um gato']])
+
+  // O Combo Clone guarda o valor de uma lista: transmitido ou ligado, vai para o campo.
+  const list = base([{ id: 29, type: 'Combo Clone', pos: [0, 0], outputs: [{ name: 'comboout', type: 'COMBO' }], widgets_values: ['dpmpp_2m'] }, ue(31, 'Anything Everywhere', 13, rules({ input_regex: 'sampler' }))])
+  list.links.push([13, 29, 0, 31, 0, 'COMBO'])
+  list.nodes[4].inputs.push({ name: 'sampler_name', type: 'COMBO', link: null, widget: { name: 'sampler_name' } })
+  const chosen = importFlow(list, cat)
+  assert.deepEqual([chosen.nodes.find(n => n.id === '5').values.sampler_name, chosen.nodes.some(n => n.id === '29')], ['dpmpp_2m', false])
+
+  // O vídeo da VideoHelperSuite recusa o VAE.
+  const video = base([triple])
+  video.nodes.push({ id: 28, type: 'VHS_VideoCombine', pos: [0, 0], inputs: [{ name: 'images', type: 'IMAGE', link: null }, { name: 'vae', type: 'VAE', link: null }] })
+  assert.deepEqual(into(importFlow(video, cat), '28'), {})
+
+  // Dentro de um subgrafo só alcança o próprio subgrafo, e chega à saída dele.
+  const inner = { id: 'sub', inputs: [{ name: 'model', type: 'MODEL' }], outputs: [{ name: 'LATENT', type: 'LATENT' }], nodes: [sampler(1), ue(2, 'Anything Everywhere', 1), ue(3, 'Anything Everywhere', 2)], links: [{ id: 1, origin_id: -10, origin_slot: 0, target_id: 2, target_slot: 0, type: 'MODEL' }, { id: 2, origin_id: 1, origin_slot: 0, target_id: 3, target_slot: 0, type: 'LATENT' }] }
+  const nested = base([], { definitions: { subgraphs: [inner] } })
+  nested.nodes[5].inputs[0].link = 11
+  nested.nodes.push({ id: 30, type: 'sub', pos: [0, 0], inputs: [{ name: 'model', type: 'MODEL', link: 12 }], outputs: [{ name: 'LATENT', type: 'LATENT' }] })
+  nested.links = [nested.links[1], [11, 30, 0, 6, 0, 'LATENT'], [12, 1, 0, 30, 0, 'MODEL']]
+  const opened = importFlow(nested, cat)
+  assert.deepEqual([into(opened, '30:1'), into(opened, '6'), into(opened, '5')], [{ model: '1.0' }, { samples: '30:1.0' }, {}])
+
+  // No pedido de API as ligações já vieram prontas.
+  const api = importFlow({ 1: { class_type: 'Seed Everywhere', inputs: { seed: 5 } }, 2: { class_type: 'Anything Everywhere', inputs: { anything: ['1', 0] } }, 3: { class_type: 'KSampler', inputs: { seed: ['1', 0] } } }, cat)
+  assert.deepEqual([api.nodes.map(n => n.type).sort(), into(api, '3'), api.nodes.find(n => n.id === '1').values.value, api.warnings], [['KSampler', 'PrimitiveInt'], { seed: '1.0' }, 5, []])
+})

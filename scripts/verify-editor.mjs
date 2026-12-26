@@ -393,6 +393,33 @@ try {
   const got = await js(`(async () => { const b = await createImageBitmap(await (await fetch(document.querySelector('${node('8')} img').src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return [b.width, b.height, ...c.getImageData(5, 5, 1, 1).data].join() })()`)
   fail(got === '160,96,255,0,0,255', `Os números da mxToolkit deveriam chegar ao motor (160x96, vermelho): ${got}`)
   console.log('mxToolkit: Seed, sliders, Stop e Reroute abrem e rodam sem a extensão.')
+  // ---- Use Everywhere: o que ela transmite sem fio aparece ligado e roda
+  const everywhere = (id, pos, link, rules) => ui(id, 'Anything Everywhere', pos, { inputs: [{ name: 'anything', type: '*', link }], properties: { ue_properties: { version: '7.5', ...rules } } })
+  const field = name => ({ name, type: 'INT', widget: { name }, link: null })
+  await drop('use-everywhere.json', {
+    nodes: [
+      ui(1, 'Seed Everywhere', [0, 0], { outputs: [{ name: 'INT', type: 'INT', links: [] }], widgets_values: [255, 'fixed'], properties: { ue_properties: { version: '7.5', input_regex: '^color$' } } }),
+      ui(2, 'EmptyImage', [380, 0], { inputs: [field('color')], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [1] }], widgets_values: [320, 192, 1, 0], properties: { ue_properties: { version: '7.5', widget_ue_connectable: { color: true } } } }),
+      everywhere(3, [380, 300], 1, { title_regex: 'Upscale Image By' }),
+      ui(4, 'ImageScaleBy', [760, 0], { inputs: [{ name: 'image', type: 'IMAGE', link: null }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [2] }], widgets_values: ['nearest-exact', 0.5] }),
+      everywhere(5, [760, 300], 2, { input_regex: '^images$' }),
+      ui(6, 'SaveImage', [1140, 0], { inputs: [{ name: 'images', type: 'IMAGE', link: null }], widgets_values: ['Frames'] }),
+    ],
+    links: [[1, 2, 0, 3, 0, 'IMAGE'], [2, 4, 0, 5, 0, 'IMAGE']],
+    groups: [],
+    version: 0.4,
+  })
+  await waitFor('fluxo da Use Everywhere', `document.querySelectorAll('.react-flow__node').length === 4 && document.querySelectorAll('.react-flow__edge-path').length === 3`, 15)
+  const ue = await js(`document.querySelector('.flow').innerText`)
+  fail(!ue.includes('não tem este nó') && !ue.includes('Everywhere'), `Os nós da Use Everywhere deveriam virar ligações: ${ue}`)
+  await sleep(700)
+  await app.shot('editor-use-everywhere')
+  await run()
+  await done()
+  await waitFor('a imagem no resultado', `document.querySelector('${node('6')} img')?.naturalWidth > 0`, 10)
+  const sent = await js(`(async () => { const b = await createImageBitmap(await (await fetch(document.querySelector('${node('6')} img').src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return [b.width, b.height, ...c.getImageData(5, 5, 1, 1).data].join() })()`)
+  fail(sent === '160,96,0,0,255,255', `O que ela transmite deveria chegar ao motor (160x96, azul): ${sent}`)
+  console.log('Use Everywhere: as ligações sem fio aparecem no editor e rodam sem a extensão.')
   console.log('APROVADO: abas, menu, nome, cor, recolher, alinhar, seed nova, áudio, Set e Get no editor de nós.')
 } finally {
   app?.close()

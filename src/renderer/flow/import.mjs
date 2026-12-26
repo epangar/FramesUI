@@ -3,6 +3,7 @@
 // inclusive embutidos numa imagem .png. Puro e sem Buffer, para rodar no navegador e nos testes.
 import { defaultValues, fromPrompt, layout } from './graph.mjs'
 import { lookOf } from './look.mjs'
+import { onlySends, VALUES, wireEverywhere } from './everywhere.mjs'
 import { tr, trn } from '../../i18n.mjs'
 
 /** @typedef {import('./graph.mjs').Catalog} Catalog */
@@ -83,8 +84,8 @@ export function readFlowFile(name, bytes) {
 
 /**
  * @typedef {{ id: string, origin_id: string, origin_slot: number, target_id: string, target_slot: number, type?: string }} Link
- * @typedef {{ id: string, type: string, title?: string, color?: string, flags?: { collapsed?: boolean }, pos?: any, mode?: number, inputs?: { name: string, type?: string, link?: unknown, widget?: unknown }[],
- *   outputs?: { name: string, type?: string }[], widgets_values?: unknown, properties?: any, overrides?: Record<string, unknown> }} UiNode
+ * @typedef {{ id: string, type: string, title?: string, color?: string, flags?: { collapsed?: boolean }, pos?: any, size?: any, mode?: number, inputs?: { name: string, label?: string, localized_name?: string, type?: string, link?: unknown, widget?: unknown }[],
+ *   outputs?: { name: string, label?: string, type?: string }[], widgets_values?: unknown, properties?: any, overrides?: Record<string, unknown> }} UiNode
  */
 
 /** @param {any[] | undefined} links @param {string} prefix @returns {Link[]} */
@@ -104,13 +105,12 @@ const normalizeLinks = (links, prefix) =>
 
 /**
  * Abre os subgrafos em nós normais, recursivamente.
- * @param {any} graph @param {Map<string, any>} subgraphs @param {string} prefix @param {string[]} warnings @param {number} depth
+ * @param {any} graph @param {Map<string, any>} subgraphs @param {string} prefix @param {string[]} warnings @param {Catalog} catalog @param {number} depth
  * @returns {{ nodes: UiNode[], links: Link[] }}
  */
-function flatten(graph, subgraphs, prefix, warnings, depth = 0) {
-  /** @type {UiNode[]} */
-  let nodes = (graph.nodes ?? []).map((/** @type {any} */ n) => ({ ...n, id: `${prefix}${n.id}` }))
-  let links = normalizeLinks(graph.links, prefix)
+function flatten(graph, subgraphs, prefix, warnings, catalog, depth = 0) {
+  // Cada transmissão só alcança o subgrafo em que está.
+  let { nodes, links } = wireEverywhere(graph, (graph.nodes ?? []).map((/** @type {any} */ n) => ({ ...n, id: `${prefix}${n.id}` })), normalizeLinks(graph.links, prefix), prefix, catalog)
   for (const host of [...nodes]) {
     const def = subgraphs.get(host.type)
     if (!def) continue
@@ -118,7 +118,7 @@ function flatten(graph, subgraphs, prefix, warnings, depth = 0) {
       warnings.push(tr('Subgraphs nested too deep were ignored.'))
       continue
     }
-    const inner = flatten(def, subgraphs, `${host.id}:`, warnings, depth + 1)
+    const inner = flatten(def, subgraphs, `${host.id}:`, warnings, catalog, depth + 1)
     // Campos promovidos para o nó do subgrafo: o valor de fora vence o de dentro.
     const proxy = host.properties?.proxyWidgets
     if (Array.isArray(proxy) && Array.isArray(host.widgets_values) && host.widgets_values.length === proxy.length) {
@@ -264,13 +264,15 @@ function simplify(nodes, links, catalog, warnings) {
   let controls = 0
   let stops = 0
   // Os PrimitiveNode primeiro: o valor deles precisa estar no nó de destino antes de ele virar outro.
-  for (const node of [...nodes].sort((a, b) => Number(b.type === 'PrimitiveNode') - Number(a.type === 'PrimitiveNode'))) {
+  // O Combo Clone da Use Everywhere é a mesma coisa para um campo de lista.
+  const spreads = (/** @type {UiNode} */ n) => n.type === 'PrimitiveNode' || (n.type === 'Combo Clone' && !links.some(l => l.target_id === n.id))
+  for (const node of [...nodes].sort((a, b) => Number(spreads(b)) - Number(spreads(a)))) {
     const drop = () => {
       nodes = nodes.filter(n => n !== node)
       links = links.filter(l => l.origin_id !== node.id && l.target_id !== node.id)
     }
     const outs = links.filter(l => l.origin_id === node.id)
-    if (node.type === 'PrimitiveNode') {
+    if (spreads(node)) {
       // Valor que o editor do ComfyUI espalha em campos de outros nós.
       const value = Array.isArray(node.widgets_values) ? node.widgets_values[0] : undefined
       for (const o of outs) {
@@ -292,6 +294,11 @@ function simplify(nodes, links, catalog, warnings) {
       const made = mxNumbers(node, links)
       nodes = nodes.flatMap(n => (n === node ? made.nodes : [n]))
       links = made.links
+    } else if (Object.hasOwn(VALUES, node.type) && VALUES[node.type].type in catalog) {
+      const { type, field, title } = VALUES[node.type]
+      if (!node.title || node.title === node.type) node.title = title
+      const { [field]: value, ...overrides } = node.overrides ?? {}
+      Object.assign(node, { type, overrides: value === undefined ? overrides : { ...overrides, value }, inputs: node.inputs?.map(i => (i.name === field ? { ...i, name: 'value' } : i)) })
     } else if (node.type === 'Seed (rgthree)' && 'PrimitiveInt' in catalog) {
       // -1 é "sorteie a cada execução"; -2 e -3 (somar e tirar 1 da última) também mudam a cada vez, e a última não vem no arquivo.
       const seed = Number(node.overrides?.seed ?? /** @type {any} */ (node.widgets_values)?.[0] ?? 0) || 0
@@ -405,7 +412,7 @@ export function fromWorkflow(workflow, catalog) {
   /** @type {string[]} */
   const warnings = []
   const subgraphs = new Map((workflow.definitions?.subgraphs ?? []).map((/** @type {any} */ s) => [s.id, s]))
-  const flat = flatten(workflow, subgraphs, '', warnings)
+  const flat = flatten(workflow, subgraphs, '', warnings, catalog)
   const { nodes: ui, links } = simplify(flat.nodes, flat.links, catalog, warnings)
 
   const missing = new Set()
@@ -460,6 +467,16 @@ export function fromWorkflow(workflow, catalog) {
   return { nodes: placed, edges: named.edges, groups, warnings, kind: 'comfy' }
 }
 
+/** O pedido de API sem a Use Everywhere: nele as ligações já estão prontas. @param {Record<string, any>} prompt @param {Catalog} catalog */
+const withoutEverywhere = (prompt, catalog) =>
+  Object.fromEntries(
+    Object.entries(prompt).flatMap(([id, n]) => {
+      if (onlySends(n.class_type)) return []
+      const to = Object.hasOwn(VALUES, n.class_type) ? VALUES[n.class_type] : undefined
+      return [[id, to && to.type in catalog ? { ...n, class_type: to.type, inputs: { value: n.inputs?.[to.field] } } : n]]
+    }),
+  )
+
 /**
  * Reconhece o formato e monta o grafo do editor.
  * @param {unknown} json @param {Catalog} catalog
@@ -475,7 +492,7 @@ export function importFlow(json, catalog) {
   if (Array.isArray(data?.nodes)) return fromWorkflow(data, catalog)
   const values = data && typeof data === 'object' ? Object.values(data) : []
   if (values.length && values.every(v => v && typeof v === 'object' && typeof v.class_type === 'string')) {
-    const { nodes, edges } = fromPrompt(data, catalog)
+    const { nodes, edges } = fromPrompt(withoutEverywhere(data, catalog), catalog)
     const missing = [...new Set(nodes.map(n => n.type).filter(t => !(t in catalog)))]
     return { nodes, edges, groups: [], warnings: missing.length ? [tr('The installed engine does not have: {0}.', missing.join(', '))] : [], kind: 'comfy-api' }
   }
