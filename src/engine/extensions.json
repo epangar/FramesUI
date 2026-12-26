@@ -712,5 +712,26 @@
       "Krea2EditGroundedEncode",
       "Krea2EditModelPatch"
     ]
+  },
+  {
+    "id": "ComfyUI_ADV_CLIP_emb",
+    "repo": "BlenderNeko/ComfyUI_ADV_CLIP_emb",
+    "commit": "63984deefb005da1ba90a1175e21d91040da38ab",
+    "date": "2024-04-09",
+    "license": "GPL-3.0",
+    "title": "Advanced CLIP Text Encode",
+    "description": "Sets how much each word of the prompt counts, with the weight rules of other apps, and gives SDXL its own text for each of its two readers.",
+    "notes": [
+      "Made for SD 1.5 and SDXL. With newer models, such as FLUX, Z-Image and Qwen-Image, its text nodes stop with an error.",
+      "In the SDXL node, keep the two texts about the same length. If only one of them goes past 75 tokens (about 60 words), the workflow stops with an error."
+    ],
+    "bytes": 131326,
+    "digest": "sha256:4db822c083683b6a84143fb792239dfc573a911b01228b237723c7a62e63f3ae",
+    "nodes": [
+      "BNK_AddCLIPSDXLParams",
+      "BNK_AddCLIPSDXLRParams",
+      "BNK_CLIPTextEncodeAdvanced",
+      "BNK_CLIPTextEncodeSDXLAdvanced"
+    ]
   }
 ]
