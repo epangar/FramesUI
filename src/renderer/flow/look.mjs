@@ -60,6 +60,26 @@ export function arrange(boxes, how) {
 const LIST = 'frames.flow.tabs'
 const ONE = 'frames.flow.v2' // até a 0.17.0 havia um fluxo só
 const keyOf = (/** @type {string} */ id) => `frames.flow.tab.${id}`
+/** Abaixo disto o texto dos nós fica com menos de 8 px. */
+const WHOLE = 0.6
+/**
+ * O que mostrar ao enquadrar: o fluxo inteiro, se couber com 60% ou mais; senão o começo dele, neste zoom. Centralizar o que não cabe
+ * deixava os primeiros nós atrás da barra.
+ * @param {{ x: number, y: number, width: number, height: number }[]} boxes os nós (pelo menos um)
+ * @param {{ width: number, height: number }} room o espaço livre na tela, sem as barras @param {number} zoom
+ */
+export function framed(boxes, room, zoom) {
+  const x = Math.min(...boxes.map(b => b.x))
+  const w = Math.max(...boxes.map(b => b.x + b.width)) - x
+  const bottom = Math.max(...boxes.map(b => b.y + b.height))
+  const y = Math.min(...boxes.map(b => b.y))
+  if (room.width >= w * WHOLE && room.height >= (bottom - y) * WHOLE) return { x, y, width: w, height: bottom - y }
+  const width = Math.min(w, room.width / zoom)
+  // O alto dos nós que aparecem, não o do fluxo: o canto do desenho pode estar vazio.
+  const top = Math.min(...boxes.filter(b => b.x <= x + width).map(b => b.y))
+  return { x, y: top, width, height: Math.min(bottom - top, room.height / zoom) }
+}
+
 export const MAX_TABS = 12
 
 /** @typedef {{ name: string, dirty?: boolean, nodes: FlowNode[], edges: import('./graph.mjs').FlowEdge[], groups: import('./import.mjs').FlowGroup[] }} Doc */

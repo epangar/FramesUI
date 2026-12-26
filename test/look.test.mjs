@@ -5,7 +5,7 @@ import test from 'node:test'
 import { toWorkflow } from '../src/renderer/flow/export.mjs'
 import { parseCatalog, toPrompt } from '../src/renderer/flow/graph.mjs'
 import { importFlow, toFramesFile } from '../src/renderer/flow/import.mjs'
-import { arrange, dropTab, freshSeeds, lookOf, MAX_TABS, readTab, readTabs, writeTab, writeTabs } from '../src/renderer/flow/look.mjs'
+import { arrange, dropTab, framed, freshSeeds, lookOf, MAX_TABS, readTab, readTabs, writeTab, writeTabs } from '../src/renderer/flow/look.mjs'
 
 const catalog = parseCatalog(JSON.parse(readFileSync(new URL('./fixtures/catalog.json', import.meta.url), 'utf8')))
 const fixture = () => JSON.parse(readFileSync(new URL('./fixtures/comfy/image_sdxl_simple.json', import.meta.url), 'utf8'))
@@ -108,4 +108,17 @@ test('rodar várias vezes: sem nenhuma seed marcada, all sorteia as que vão ao 
   assert.deepEqual([...freshSeeds(list, catalog, null, () => 0.5, true)], [['1', { seed: 2147483647 }], ['3', { seed: 2147483647 }]])
   // Com uma marcada, a escolha da pessoa vale: só ela muda.
   assert.deepEqual([...freshSeeds([node('1', 'K', { random: ['seed'] }), node('3', 'K')], catalog, null, () => 0.5, true).keys()], ['1'])
+})
+
+test('enquadrar: inteiro quando cabe com 60%, senão do começo, com o alto dos nós à vista', () => {
+  const box = (x, y, width = 260, height = 200) => ({ x, y, width, height })
+  const room = { width: 1000, height: 600 }
+  // Cabe a uns 62%: inteiro, em vez de a 90% com as pontas cortadas.
+  assert.deepEqual(framed([box(0, 0), box(1340, 300)], room, 0.9), { x: 0, y: 0, width: 1600, height: 500 })
+  assert.deepEqual(framed([box(-50, -20)], room, 0.9), { x: -50, y: -20, width: 260, height: 200 })
+  // Largo ou alto demais: começa no primeiro nó, e a área dá o zoom pedido.
+  assert.deepEqual(framed([box(0, 0), box(4000, 0)], room, 0.9), { x: 0, y: 0, width: 1000 / 0.9, height: 200 })
+  assert.deepEqual(framed([box(0, 0), box(0, 5000)], room, 0.6), { x: 0, y: 0, width: 260, height: 1000 })
+  // O canto do desenho está vazio (o que fica no alto está longe): sobe até o primeiro nó que aparece, não até o alto de tudo.
+  assert.equal(framed([box(0, 3000), box(5000, 0)], room, 0.9).y, 3000)
 })
