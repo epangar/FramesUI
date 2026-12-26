@@ -44,6 +44,14 @@ In the app, **Recreate** on the opening screen puts these descriptions in the fi
 
 The new part is made with Wan 2.2 5B, whatever made the first one, and has no sound. You can extend the result again. The new part can come out a little darker, and small things in the background can change. The more times you extend, the more this adds up.
 
+## Make the motion smoother
+
+1. Under the video, open **More actions** (the three dots) and click **Smoother motion**. The **Video** tab opens the ready-made workflow with your video in place.
+2. The first time, click **Download all** (69 MB).
+3. Click **Generate video**. A frame is made between every two, so the video has twice as many per second, the same length and its sound. The original stays.
+
+The new frames are guesses between two real ones: fast motion can look smeared. The engine opens every frame in your PC's memory, so FramesUI tells you when a video is too long for it.
+
 ## Continue from the last frame
 
 A video can start where another one ended:

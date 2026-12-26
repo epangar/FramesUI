@@ -217,6 +217,7 @@
   "The result shows up here after you run.": "Das Ergebnis erscheint hier nach der Ausführung.",
   "Use as first frame": "Als erstes Bild verwenden",
   "Save last frame": "Letztes Bild speichern",
+  "Smoother motion": "Flüssigere Bewegung",
   "Extend": "Verlängern",
   "Enlarges the video by recreating the detail": "Vergrößert das Video und stellt Details neu her",
   "This video is already too large to upscale.": "Dieses Video ist schon zu groß zum Hochskalieren.",

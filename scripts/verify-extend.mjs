@@ -2,6 +2,8 @@
 // 1. O último quadro de um vídeo vira imagem do Histórico, igual ao quadro que o navegador mostra no fim, e vira o primeiro quadro na aba Vídeo.
 // 2. Estender: o vídeo da vitrine (24 ou 25 quadros por segundo, outro modelo) e o próprio resultado, de novo. Confere tamanho, duração, que
 //    o original não mudou, que só o vídeo junto entrou no Histórico e que a emenda não pula mais do que um movimento comum.
+// 3. Movimento mais fluido: o vídeo do Histórico abre dentro do fluxo pronto. Com o modelo dele no PC, gera e confere quadros, duração e som.
+//    `-- --smooth` faz só esta parte; sem o modelo, só a tela, sem usar a placa.
 // As folhas com os quadros em volta de cada emenda ficam em .verify/extend-*.png: olhar. Uso: npm run verify:extend (precisa do Wan 2.2 5B)
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -15,6 +17,8 @@ const kind = engineKind(process.env, real)
 const { data, engine } = enginePaths(home, kind)
 const models = path.join(enginePaths(real, kind).data, 'models')
 const out = path.join(data, 'output')
+const only = process.argv.includes('--smooth')
+const FILM = path.join('frame_interpolation', 'film_net_fp16.safetensors')
 const historyFile = path.join(data, 'frames-history.json')
 const clean = () => {
   if (existsSync(engine)) unlinkSync(engine) // só o atalho: o motor de verdade fica
@@ -34,6 +38,10 @@ for (const d of [out, path.join(data, 'input'), ...['vae', 'text_encoders', 'dif
 symlinkSync(enginePaths(real, kind).engine, engine, 'junction')
 for (const d of ['vae', 'text_encoders', 'diffusion_models'])
   for (const f of readdirSync(path.join(models, d))) if (/^(wan2\.2_ti2v_5B|wan2\.2_vae|umt5_xxl).*\.safetensors$/i.test(f)) linkSync(path.join(models, d, f), path.join(data, 'models', d, f))
+if (existsSync(path.join(models, FILM))) {
+  mkdirSync(path.join(data, 'models', 'frame_interpolation'), { recursive: true })
+  linkSync(path.join(models, FILM), path.join(data, 'models', FILM))
+}
 const FIRST = 'Frames_prova_1.mp4'
 copyFileSync('src/renderer/assets/vitrine/chuva.mp4', path.join(out, FIRST))
 const original = readFileSync(path.join(out, FIRST))
@@ -73,6 +81,7 @@ try {
 
   // ---- 1. Estender, duas vezes, num vídeo que o motor ainda não abriu: a prévia dele vem antes do quadro
   let from = { file: FIRST, seconds: head.seconds }
+  if (!only) {
   for (const [n, text] of ['ela abre os olhos e olha para a câmera', 'ela sorri devagar'].entries()) {
     const total = history().length
     await open(from.file)
@@ -118,7 +127,38 @@ try {
   await more('Usar como primeiro quadro')
   await waitFor('primeiro quadro nos ajustes', `document.querySelector('.start-img img')?.naturalWidth === ${head.width}`, 10)
 
-  console.log('APROVADO: último quadro e Estender. Olhar as folhas .verify/extend-1.png e extend-2.png.')
+  }
+
+  // ---- 3. Movimento mais fluido
+  await open(FIRST)
+  await more('Movimento mais fluido')
+  await waitFor('vídeo dentro do fluxo pronto', `document.querySelector('.start-img video')?.videoWidth === ${head.width}`, 20)
+  await sleep(500)
+  await shot('smooth-aberto')
+  const film = existsSync(path.join(data, 'models', FILM))
+  const missing = await js(`!!document.querySelector('.app-missing')`)
+  fail(missing === !film, 'O aviso de baixar deveria aparecer só sem o modelo.')
+  if (film) {
+    const total = history().length
+    await js(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Gerar vídeo' && b.offsetParent); if (!b || b.disabled) throw new Error('sem o botão Gerar vídeo'); b.click() })()`)
+    for (let i = 0; i < 600 && history().length === total; i++) {
+      await sleep(500)
+      const error = await js(`document.querySelector('.stage .error')?.innerText`)
+      if (error) throw new Error(`Movimento mais fluido falhou: ${error}`)
+    }
+    const made = history()[0]
+    const info = /** @type {NonNullable<ReturnType<typeof mp4Info>>} */ (mp4Info(readFileSync(path.join(out, made.file))))
+    fail(history().length === total + 1 && info.width === head.width && info.height === head.height, 'O vídeo fluido deveria ser um item novo, no tamanho do original.')
+    fail(info.frames === head.frames * 2 - 1, `Um quadro novo entre cada dois: ${head.frames} e ${info.frames}`)
+    fail(Math.abs(info.picture - head.picture) < 0.1 && !!info.audio === !!head.audio, `A duração ou o som mudou: ${head.picture} e ${info.picture}`)
+    copyFileSync(path.join(out, made.file), '.verify/smooth.mp4')
+    await sleep(500)
+    await shot('smooth-pronto')
+    console.log(`fluido: ${head.frames} -> ${info.frames} quadros, ${info.picture.toFixed(2)} s`)
+  }
+  fail(readFileSync(path.join(out, FIRST)).equals(original), 'O original mudou.')
+
+  console.log(`APROVADO: ${only ? '' : 'último quadro, Estender e '}Movimento mais fluido${film ? '' : ' (só a tela: sem o modelo, nada foi gerado)'}.${only ? '' : ' Olhar as folhas .verify/extend-1.png e extend-2.png.'}`)
 } finally {
   app?.close()
   await sleep(2500)

@@ -1078,6 +1078,17 @@ export function App() {
     }
   }
 
+  // Mais quadros por segundo: o fluxo pronto que os cria abre com este vídeo já dentro (ele confere a memória e baixa o modelo).
+  async function smoothVideo(from: Entry) {
+    try {
+      const blob = await (await fetch(src(from))).blob()
+      const clip = (await openApp('utility_video_frame_interpolation'))?.controls.find(c => c.kind === 'video')
+      if (clip) setAppImages({ [clip.id]: { url: URL.createObjectURL(blob), bytes: new Uint8Array(await blob.arrayBuffer()), name: from.file } })
+    } catch (err) {
+      setError(message(err))
+    }
+  }
+
   // Ferramentas (Ampliar, Remover fundo) num resultado ou na foto do PC que está no palco.
   /** many: uma de várias (Editar com 2 ou 4 versões); quem chamou decide o erro e a foto no fim, se nenhuma deu certo. */
   async function useTool(from: Entry | Photo, title: string, label: string, call: (run: string, source: ToolSource) => Promise<Entry>, many = false): Promise<boolean> {
@@ -1637,6 +1648,7 @@ export function App() {
       closePhoto()
       setShown(s => ({ ...s, [info.app]: null }))
       go(info.app)
+      return info
     } catch (err) {
       setError(message(err))
     }
@@ -3388,6 +3400,7 @@ export function App() {
                             still && current.width > 0 && refs.length < MAX_REFS && { label: tr('Use as reference'), icon: icons.refs, act: () => useAsRef(current) },
                             still && { label: tr('Use as first frame'), icon: icons.video, act: () => void useAsStart(current) },
                             current.kind === 'video' && videoStatus?.ready && { label: tr('Extend'), icon: icons.plus, act: () => openMenu('extend', moreButton.current) },
+                            current.kind === 'video' && { label: tr('Smoother motion'), icon: icons.video, act: () => void smoothVideo(current) },
                             current.kind === 'video' && { label: tr('Save last frame'), icon: icons.image, act: () => void saveLastFrame(current) },
                             guideShown && still && current.width > 0 && { label: tr('Use as guide'), icon: icons.guide, act: () => useAsGuide(current) },
                             !current.tool && { label: tr('Use settings'), icon: icons.seed, act: () => useSettings(current) },

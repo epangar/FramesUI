@@ -217,6 +217,7 @@
   "The result shows up here after you run.": "実行すると、ここに結果が表示されます。",
   "Use as first frame": "最初のフレームに使う",
   "Save last frame": "最後のフレームを保存",
+  "Smoother motion": "動きをなめらかに",
   "Extend": "延長",
   "Enlarges the video by recreating the detail": "細部を再現しながら動画を大きくします",
   "This video is already too large to upscale.": "この動画はすでに大きすぎて拡大できません。",
