@@ -44,6 +44,8 @@ const REDUX = 'ComfyUI_AdvancedRefluxControl'
 const redux = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === REDUX))
 const GUIDE = 'ComfyUI-Adaptive-Guidance'
 const guide = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === GUIDE))
+const STYLE = 'ComfyUI-Krea2-StyleTransfer'
+const styler = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === STYLE))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -884,7 +886,59 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das quinze.
+  // A Krea 2 Style Transfer, na mesma Krea 2 em miniatura (um bloco só: o ajuste recomendado mexe nos blocos 7 a 27, então aqui vai o custom).
+  // As fotos são dois latentes prontos, porque a pasta da prova não tem o VAE da Krea 2.
+  await openList()
+  const styleRow = `document.getElementById('ext-${STYLE}')`
+  await press(styleRow, 'Instalar')
+  await waitFor('aviso', `!!${styleRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${styleRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, styleRow)
+  await js(`${styleRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-31-estilo')
+  fail(JSON.stringify(await nodesOf(STYLE)) === JSON.stringify([...styler.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Krea 2 Style Transfer não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(STYLE)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const fine = { mode: 'custom', style_strength: 1, ref_value_mix: 1, rf_mode: 'flowturbo_pc', gamma: 0.5, beta: 2.5, high_scale_start: 1.04, high_scale_end: 0, low_scale_start: 1, low_scale_end: 1.1, adain_strength: 0.85, blocks: '0' }
+    const one = (/** @type {string} */ photo, inputs = {}) => node('Krea2StyleTransfer', { model: ['u', 0], reference_latent: [photo, 0], ref_conditioning: ['e', 0], ...fine, value_adain_strength: 0.65, ref_k_strength: 1.06, ...inputs })
+    const two = (/** @type {string} */ first) => node('Krea2TwoStyleTransfer', { model: ['u', 0], style_refs: ['both', 0], ref_conditioning: ['e', 0], ...fine, primary_reference: first, ref_k_1: 1.08, ref_k_2: 1.08, stage_focus: 0.85, first_phase_ratio: 0.75 })
+    /** @type {Record<string, Record<string, unknown>>} */
+    const tries = { foto1: one('p1'), foto2: one('p2'), forte: one('p1', { ref_k_strength: 3 }), desligada: one('p1', { style_strength: 0 }), duas1: two('1'), duas2: two('2') }
+    const base = {
+      u: node('UNETLoader', { unet_name: 'prova-krea.safetensors', weight_dtype: 'default' }), c: node('CLIPLoader', { clip_name: 'prova-g.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('TextEncodeKrea2OstrisEdit', { clip: ['c', 0], prompt: 'x' }),
+      z: node('EmptySD3LatentImage', { width: 128, height: 128, batch_size: 1 }), p1: sampled('u', 1), p2: sampled('u', 2),
+    }
+    const graph = (/** @type {Record<string, Record<string, unknown>>} */ list) => ({
+      ...base, both: node('Krea2TwoStyleReferences', { reference_latent_1: ['p1', 0], reference_latent_2: ['p2', 0] }), motor: sampled('u', 5), motor0: see('motor'),
+      ...Object.fromEntries(Object.entries(list).flatMap(([k, n]) => [[k, n], [`${k}1`, sampled(k, 5)], [`${k}0`, see(`${k}1`)]])),
+    })
+    const got = await run(graph(tries))
+    const of = (/** @type {string} */ k, from = got) => String(from.texts?.[`${k}0`]?.[0])
+    const all = ['motor', ...Object.keys(tries)]
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && all.every(k => of(k).includes('tensor(') && !of(k).includes('nan')), `A Krea 2 Style Transfer não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(of('desligada') === of('motor') && new Set(all.map(k => of(k))).size === all.length - 1, 'A foto, a força ou a ordem das fotos da Krea 2 Style Transfer não mudou nada, ou a força 0 não desligou o estilo.')
+    // Ela troca funções dentro do modelo já carregado: sem o nó, ele tem de voltar a dar o resultado do motor.
+    const after = await run({ ...base, n: node('RandomNoise', { noise_seed: 1 }), motor: sampled('u', 6), motor0: see('motor') })
+    const again = await run({ ...base, motor: sampled('u', 5), motor0: see('motor') })
+    fail(of('motor', after) !== of('motor') && of('motor', again) === of('motor'), 'Depois da Krea 2 Style Transfer, o modelo sem o nó não voltou ao resultado do motor.')
+    const other = await run({ ...base, z9: node('EmptySD3LatentImage', { width: 192, height: 128, batch_size: 1 }), x: one('p1'), x1: { ...sampled('x', 5), inputs: { ...sampled('x', 5).inputs, latent_image: ['z9', 0] } }, x0: see('x1') })
+    fail(!other.ok && /mismatch/.test(JSON.stringify(other)), 'Tamanhos diferentes não pararam com o motivo: a nota do cartão ficou velha.')
+    // As 12 abas do editor já estão abertas: este fluxo entra no lugar do da aba atual, em que ninguém mexeu.
+    const example = JSON.parse(readFileSync(path.join(data, 'custom_nodes', STYLE, 'workflows', 'Krea2 Two Style Transfer.json'), 'utf8'))
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(example))}], 'estilo.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Krea 2 Style Transfer no editor', `document.querySelectorAll('.react-flow__node-frames').length === ${example.nodes.length} && [...document.querySelectorAll('.react-flow__node-frames')].some(n => /Krea2 Two Style Transfer/.test(n.innerText))`, 20)
+    await sleep(800)
+    const has = await js('document.querySelectorAll(".react-flow__edge").length')
+    fail(has === example.links.length, `O editor perdeu ligações do fluxo da Krea 2 Style Transfer: ${has} de ${example.links.length}`)
+    await shot('packs-32-estilo-editor')
+    console.log(`Krea 2 Style Transfer: ${styler.nodes.length} nós, os da lista; bibliotecas iguais; foto, força e ordem mudam a imagem; força 0 e o modelo sem o nó, iguais ao motor; tamanhos diferentes param com o motivo; o fluxo do autor abre com as ${has} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezesseis.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -893,7 +947,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -903,6 +957,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(styleRow, 'Remover')
+  await waitFor('aviso de remover', `!!${styleRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${styleRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, styleRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', STYLE)) && pip('freeze') === freezeBefore && !(await nodesOf(STYLE)).length && (await nodesOf(GUIDE)).length === guide.nodes.length, 'Remover a Krea 2 Style Transfer mexeu em mais do que ela.')
 
   await press(guideRow, 'Remover')
   await waitFor('aviso de remover', `!!${guideRow}.querySelector('.ext-confirm')`, 5)
