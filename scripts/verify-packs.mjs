@@ -3,7 +3,7 @@
 // O motor é uma cópia do instalado neste PC, e o Python dele também, com os arquivos por link: instalar e remover biblioteca só cria e
 // apaga nomes na cópia. Não gera imagem com modelo. A KJNodes, que instala muitas bibliotecas, é o verify:ext. Uso: npm run verify:packs
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { EXTENSIONS, protectedPins } from '../src/engine/extensions.mjs'
 import { ENGINES, enginePaths, engineVersion, ensureUv, framesHome } from '../src/engine/install.mjs'
@@ -32,6 +32,8 @@ const MATH = 'ComfyMath'
 const maths = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === MATH))
 const EASY = 'ComfyUI-InpaintEasy'
 const easy = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === EASY))
+const PROMPT = 'comfyui-prompt-control'
+const prompter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === PROMPT))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -537,8 +539,79 @@ try {
   await shot('packs-18-recorte-editor')
   console.log(`InpaintEasy: ${easy.nodes.length} nós, os da lista; bibliotecas iguais; recorte em ${box} colado nas bordas certas; imagem e máscara juntas no tamanho novo; lote de máscaras recusado; no editor, 8 nós e 12 ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+  await openList()
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das nove.
+  // A Prompt Control: o que muda no meio da geração, lido nas instruções que vão ao modelo. O leitor de texto é um CLIP-L em zeros,
+  // feito na hora e rodando no processador: o que se confere são os trechos e as marcas, não o que ele entendeu.
+  const promptRow = `document.getElementById('ext-${PROMPT}')`
+  /** Um .safetensors com estas camadas, todas em zero (o disco não grava os zeros). @param {string} file @param {[string, ...number[]][]} layers */
+  const blankModel = (file, layers) => {
+    let at = 0
+    const head = Object.fromEntries(layers.map(([k, ...shape]) => [k, { dtype: 'F16', shape, data_offsets: [at, (at += shape.reduce((a, b) => a * b, 2))] }]))
+    const json = Buffer.from(JSON.stringify(head)), size = Buffer.alloc(8)
+    size.writeBigUInt64LE(BigInt(json.length))
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, Buffer.concat([size, json]))
+    truncateSync(file, 8 + json.length + at)
+  }
+  const pair = (/** @type {string} */ k, /** @type {number[]} */ ...shape) => /** @type {[string, ...number[]][]} */ ([[`${k}.weight`, ...shape], [`${k}.bias`, shape[0]]])
+  blankModel(path.join(data, 'models', 'text_encoders', 'prova.safetensors'), [
+    ['text_model.embeddings.token_embedding.weight', 49408, 768], ['text_model.embeddings.position_embedding.weight', 77, 768], ...pair('text_model.final_layer_norm', 768), ['text_projection.weight', 768, 768],
+    ...Array.from({ length: 12 }, (_, n) => `text_model.encoder.layers.${n}`).flatMap(k => [...pair(`${k}.layer_norm1`, 768), ...pair(`${k}.layer_norm2`, 768), ...['q', 'k', 'v', 'out'].flatMap(a => pair(`${k}.self_attn.${a}_proj`, 768, 768)), ...pair(`${k}.mlp.fc1`, 3072, 768), ...pair(`${k}.mlp.fc2`, 768, 3072)]),
+  ])
+  blankModel(path.join(data, 'models', 'loras', 'prova.safetensors'), [['lora_te_text_model_encoder_layers_0_mlp_fc1.lora_down.weight', 4, 768], ['lora_te_text_model_encoder_layers_0_mlp_fc1.lora_up.weight', 3072, 4]])
+  await press(promptRow, 'Instalar')
+  await waitFor('aviso', `!!${promptRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${promptRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, promptRow)
+  await js(`${promptRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-19-prompt')
+  fail(JSON.stringify(await nodesOf(PROMPT)) === JSON.stringify([...prompter.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Prompt Control não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(PROMPT)}`)
+  const pc = (/** @type {string} */ type, inputs = {}) => ({ class_type: `PC${type}`, inputs })
+  const clip = { class_type: 'CLIPLoader', inputs: { clip_name: 'prova.safetensors', type: 'stable_diffusion', device: 'cpu' } }
+  const loras = (/** @type {string} */ text) => pc('LazyLoraLoaderAdvanced', { clip: ['clip', 0], text, apply_hooks: true, tags: '', start: 0, end: 1, num_steps: 0 })
+  const encoded = {
+    a: pc('LazyTextEncode', { clip: ['clip', 0], text: 'a [red:blue:0.5] cat' }), b: pc('LazyTextEncode', { clip: ['clip', 0], text: 'NODE(CLIPTextEncode) a [red:blue:0.3] cat' }),
+    c: pc('TextEncode', { clip: ['clip', 0], text: 'dog FILL() COUPLE(0.5 1) cat' }), d: pc('TextEncode', { clip: ['clip', 0], text: 'dog :0.7 AND cat AREA(0.5 1, 0 1, 1)' }),
+    e: pc('LazyTextEncode', { clip: ['l', 1], text: 'a cat' }), f: { class_type: 'CLIPTextEncode', inputs: { clip: ['l', 1], text: 'a cat' } }, g: pc('TextEncode', { clip: ['m', 1], text: 'a cat' }), h: pc('TextEncode', { clip: ['s', 0], text: 'SDXL() dog' }),
+  }
+  const read2 = await run({
+    clip, l: loras('[<lora:prova:1>::0.5]'), m: loras('<lora:nada:1>'), s: pc('SetPCTextEncodeSettings', { clip: ['clip', 0], sdxl_width: 2048 }),
+    ...encoded, ...Object.fromEntries(Object.keys(encoded).map(id => [`${id}0`, see(id)])),
+  })
+  fail(read2.ok && !Object.keys(read2.nodeErrors ?? {}).length, `A Prompt Control não rodou: ${JSON.stringify(read2).slice(0, 900)}`)
+  /** As instruções de um nó, sem os números: um item por trecho. @param {string} id */
+  const parts = id => String(read2.texts[`${id}0`][0]).split("'pooled_output'").slice(1)
+  const during = (/** @type {string} */ id) => parts(id).map(t => `${/'prompt': '([^']*)'/.exec(t)?.[1] ?? ''}|${/'start_percent': ([\d.]+)/.exec(t)?.[1]}|${/'end_percent': ([\d.]+)/.exec(t)?.[1]}`).join(' ; ')
+  fail(during('a') === 'a red cat|0.0|0.5 ; a blue cat|0.5|1.0', `O texto que muda no meio: ${during('a')}`)
+  fail(during('b') === '|0.0|0.3 ; |0.3|1.0', `NODE não trocou o nó de texto: ${during('b')}`)
+  fail(parts('c').length === 1 && parts('c')[0].includes('HookGroup'), 'COUPLE não ligou a segunda região.')
+  fail(parts('d').length === 2 && parts('d')[0].includes("'strength': 0.7") && parts('d')[1].includes("'area': ('percentage', 1.0, 1.0, 0.0, 0.5)"), `AND e AREA: ${during('d')}`)
+  // As notas do cartão contra o que os nós fazem: no nó de texto do motor, a LoRA programada dá dois trechos; no dela, um só.
+  fail(parts('f').length === 2 && parts('f').every(t => t.includes('HookGroup')), `A LoRA programada não chegou às instruções: ${parts('f').length} trecho(s)`)
+  fail(parts('e').length === 1 && parts('e')[0].includes('HookGroup'), 'A nota sobre a LoRA programada no texto não vale mais.')
+  fail(parts('g').length === 1 && !parts('g')[0].includes('HookGroup'), 'A nota sobre a LoRA que não está no PC não vale mais.')
+  fail(parts('h')[0].includes("'width': 1024"), 'A nota sobre o Configure PCTextEncode não vale mais: ele teve efeito.')
+
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
+  await waitFor('editor', '!!document.querySelector(".flow")', 60)
+  const timed = {
+    1: pc('MacroExpand', { text: 'DEF(color=[red:blue:0.5]) a color cat' }), 2: see('1'), 3: pc('ExtractScheduledPrompt', { text: ['1', 0], at: 0.2 }), 4: see('3'), 5: pc('ExtractScheduledPrompt', { text: ['1', 0], at: 0.8 }), 6: see('5'),
+    7: clip, 8: pc('LazyTextEncode', { clip: ['7', 0], text: ['1', 0] }), 9: see('8'),
+  }
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(timed))}], 'prompt.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+  await waitFor('nós da Prompt Control no editor', 'document.querySelectorAll(".react-flow__node").length === 9', 20)
+  await sleep(800)
+  fail(!(await js('!!document.querySelector(".flow-need")')) && (await js('document.querySelectorAll(".react-flow__edge").length')) === 8, `O editor perdeu ligações da Prompt Control: ${await js('document.querySelectorAll(".react-flow__edge").length')} de 8`)
+  await js(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`)
+  await waitFor('os textos nos nós', `(t => ['a [red:blue:0.5] cat', 'a red cat', 'a blue cat'].every(v => t.includes(v)) && t.some(v => v.includes("'end_percent': 0.5")))([...document.querySelectorAll('.fnode-text')].map(p => p.innerText.trim()))`, 60)
+  await sleep(600)
+  await shot('packs-20-prompt-editor')
+  console.log(`Prompt Control: ${prompter.nodes.length} nós, os da lista; bibliotecas iguais; texto que muda na metade, região, área e LoRA programada chegam às instruções; as notas valem; no editor, 9 nós e 8 ligações`)
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dez.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -547,7 +620,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -557,6 +630,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(promptRow, 'Remover')
+  await waitFor('aviso de remover', `!!${promptRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${promptRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, promptRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', PROMPT)) && pip('freeze') === freezeBefore && !(await nodesOf(PROMPT)).length && (await nodesOf(EASY)).length === easy.nodes.length, 'Remover a Prompt Control mexeu em mais do que ela.')
 
   await press(easyRow, 'Remover')
   await waitFor('aviso de remover', `!!${easyRow}.querySelector('.ext-confirm')`, 5)
