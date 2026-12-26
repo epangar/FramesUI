@@ -420,7 +420,30 @@ try {
   const sent = await js(`(async () => { const b = await createImageBitmap(await (await fetch(document.querySelector('${node('6')} img').src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return [b.width, b.height, ...c.getImageData(5, 5, 1, 1).data].join() })()`)
   fail(sent === '160,96,0,0,255,255', `O que ela transmite deveria chegar ao motor (160x96, azul): ${sent}`)
   console.log('Use Everywhere: as ligações sem fio aparecem no editor e rodam sem a extensão.')
-  console.log('APROVADO: abas, menu, nome, cor, recolher, alinhar, seed nova, áudio, Set e Get no editor de nós.')
+
+  // ---- Ao abrir, nenhum nó atrás da barra: inteiro quando cabe a 60%, senão do começo; "Ajustar à tela" também
+  const api = Object.fromEntries([...Array(24)].map((_, k) => [k + 1, { class_type: 'ImageScaleBy', inputs: { image: k % 6 ? [String(k), 0] : undefined, upscale_method: 'nearest-exact', scale_by: 1 } }]))
+  const short = Object.fromEntries(Object.entries(api).slice(0, 5))
+  const inView = () =>
+    js(`(() => { const f = document.querySelector('.react-flow').getBoundingClientRect(), bar = document.querySelector('.flow-bar.left').getBoundingClientRect(); const r = [...document.querySelectorAll('.react-flow__node')].map(n => n.getBoundingClientRect()); const inside = r.filter(b => b.right > f.left && b.left < f.right && b.bottom > f.top && b.top < f.bottom); return { zoom: parseInt(document.querySelector('.flow-zoom-value').innerText), hidden: inside.filter(b => b.top < bar.bottom || b.left < f.left).length, whole: r.filter(b => b.left >= f.left && b.right <= f.right && b.top >= bar.bottom && b.bottom <= f.bottom).length } })()`)
+  for (const [w, h] of [[1440, 900], [1120, 700]]) {
+    await app.cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false })
+    for (const [name, doc] of /** @type {const} */ ([['5 nós', short], ['24 nós', api]])) {
+      await drop('enquadrar.json', doc)
+      await waitFor(`fluxo de ${name}`, `document.querySelectorAll('.react-flow__node').length === ${Object.keys(doc).length}`, 15)
+      await sleep(900)
+      const open = await inView()
+      await app.shot(`editor-abre-${w}-${Object.keys(doc).length}`)
+      await js(`document.querySelector('.flow-zoom button:last-child').click()`)
+      await sleep(700)
+      const fit = await inView()
+      console.log(`${w}x${h}, ${name}: ao abrir ${JSON.stringify(open)}, ajustado ${JSON.stringify(fit)}`)
+      fail(!open.hidden && !fit.hidden && open.whole > 0 && fit.whole >= open.whole, 'Nó escondido atrás da barra ou fora da esquerda.')
+      if (w === 1440 && doc === short) fail(open.whole === 5, 'Um fluxo que cabe a 60% deveria abrir inteiro.')
+    }
+  }
+  await app.cdp('Emulation.clearDeviceMetricsOverride', {})
+  console.log('APROVADO: abas, menu, nome, cor, recolher, alinhar, seed nova, áudio, Set e Get e o enquadramento no editor de nós.')
 } finally {
   app?.close()
   await sleep(3000)

@@ -15,6 +15,7 @@ import {
   useNodeConnections,
   useNodesState,
   useReactFlow,
+  useReactFlowStoreApi,
   useViewportStore,
   type Connection,
   type Edge,
@@ -65,7 +66,7 @@ import {
 import { importFlow, readFlowFile, revive, settleNames, toFramesFile, type FlowGroup, type Imported } from './import.mjs'
 import { toApi, toWorkflow } from './export.mjs'
 import { templateModels } from '../../engine/templates.mjs'
-import { arrange, dropTab, freshSeeds, lookOf, MAX_TABS, readTab, readTabs, writeTab, writeTabs, type Doc, type Look } from './look.mjs'
+import { arrange, dropTab, framed, freshSeeds, lookOf, MAX_TABS, readTab, readTabs, writeTab, writeTabs, type Doc, type Look } from './look.mjs'
 import { confirmDelete } from '../Confirm'
 import { size } from '../fit'
 import { Mark3D } from '../Mark3D'
@@ -84,10 +85,21 @@ type AnyNode = FNode | GNode
 
 // Folga do enquadramento em pixels (no React Flow 13 número é pixel, não fração); em cima e embaixo ficam as barras e o aviso.
 const FIT_PADDING = { top: 76, bottom: 76, left: 32, right: 32 }
-// Ao abrir, o enquadramento não afasta além de 90%: o texto dos nós fica com pelo menos 11 px (a 67% tinha 8 e não se lia). Fluxo maior: o minimapa mostra o resto.
-const FIT = { padding: FIT_PADDING, minZoom: 0.9 }
-// O botão "Ajustar à tela" mostra o fluxo inteiro, até 60% (abaixo disso o texto fica com menos de 8 px).
-const FIT_ALL = { padding: FIT_PADDING, minZoom: 0.6 }
+// Fluxo que não cabe inteiro: ao abrir, o começo a 90% (texto com pelo menos 11 px); no botão "Ajustar à tela", a 60%, que mostra mais.
+const START = 0.9
+const START_WIDE = 0.6
+/** Enquadra o fluxo pela regra de `framed`. */
+function useFrame() {
+  const flow = useReactFlow()
+  const { viewportStore } = useReactFlowStoreApi()
+  return (zoom: number, duration: number) => {
+    const boxes = flow.getNodes().map(n => flow.getNodesBounds([n]))
+    if (!boxes.length) return
+    const { width, height } = viewportStore.getState()
+    const room = { width: width - FIT_PADDING.left - FIT_PADDING.right, height: height - FIT_PADDING.top - FIT_PADDING.bottom }
+    void flow.fitBounds(framed(boxes, room, zoom), { padding: FIT_PADDING, duration })
+  }
+}
 
 // Nomes simples, traduzidos, para os nós e campos mais usados; o resto vem do motor, em inglês.
 const TITLES: Record<string, string> = {
@@ -701,6 +713,7 @@ window.api.onFlow(ev => {
 function ZoomControls() {
   const zoom = useViewportStore(s => Math.round(s.transform[2] * 100))
   const flow = useReactFlow()
+  const frame = useFrame()
   return (
     <div className="flow-zoom" role="group" aria-label="Zoom">
       <button className="btn icon" onClick={() => flow.zoomOut({ duration: 200 })} aria-label={tr('Zoom out')} title={tr('Zoom out')}>
@@ -712,7 +725,7 @@ function ZoomControls() {
       <button className="btn icon" onClick={() => flow.zoomIn({ duration: 200 })} aria-label={tr('Zoom in')} title={tr('Zoom in')}>
         <Icon of={Plus} />
       </button>
-      <button className="btn icon" onClick={() => flow.fitView({ ...FIT_ALL, duration: 400 })} aria-label={tr('Fit to screen')} title={tr('Fit to screen')}>
+      <button className="btn icon" onClick={() => frame(START_WIDE, 400)} aria-label={tr('Fit to screen')} title={tr('Fit to screen')}>
         <Icon of={CornersOut} />
       </button>
     </div>
@@ -766,6 +779,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   const [need, setNeed] = useState<Need>(null)
   const [saveMenu, setSaveMenu] = useState(false)
   const flow = useReactFlow()
+  const frame = useFrame()
   const wrap = useRef<HTMLDivElement>(null)
 
   // Estado atual sempre à mão para atalhos e desfazer, sem recriar funções a cada mudança.
@@ -776,7 +790,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   const fitWhenMeasured = (ids: string[], tries = 0) => {
     const ns = flow.getNodes()
     const ready = ns.length === ids.length && ns.every(n => ids.includes(n.id) && n.measured?.width)
-    if (ready || tries > 60) flow.fitView({ ...FIT, duration: tries ? 300 : 0 })
+    if (ready || tries > 60) frame(START, tries ? 300 : 0)
     else requestAnimationFrame(() => fitWhenMeasured(ids, tries + 1))
   }
   useEffect(() => fitWhenMeasured([...initial.groups.map(g => g.id), ...initial.nodes.map(n => n.id)]), []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -1405,7 +1419,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
         { label: tr('Select all'), keys: 'Ctrl+A', run: selectAll },
         'line',
         { label: tr('New workflow'), run: newTab },
-        { label: tr('Fit to screen'), run: () => void flow.fitView({ ...FIT_ALL, duration: 400 }) },
+        { label: tr('Fit to screen'), run: () => frame(START_WIDE, 400) },
       ]
     const picked = nodes.filter(n => n.selected)
     const real = realSelected()
