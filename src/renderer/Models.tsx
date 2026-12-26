@@ -71,6 +71,9 @@ type Props = {
   imageModels: ImageModel[]
   videoStatus: VideoStatus | null
   current: string
+  /** Página do Hugging Face que chegou por um link framesui://model, ou vazio. */
+  link: string
+  onLinkRead: () => void
   onUse: (use: string) => void
   onBoot: (info: BootInfo) => void
   /** Avisa qual arquivo saiu (se era o modelo em uso, a aba Imagem troca). */
@@ -78,7 +81,7 @@ type Props = {
 }
 
 /** Tudo o que está no disco, por categoria, com quem fez, selos, tamanho e se cabe na placa; usar, remover e o que dá para baixar. */
-export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot, onRemoved }: Props) {
+export function Models({ boot, imageModels, videoStatus, current, link, onLinkRead, onUse, onBoot, onRemoved }: Props) {
   const [files, setFiles] = useState<ModelFileInfo[] | null>(null)
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState<string | null>(null)
@@ -300,7 +303,7 @@ export function Models({ boot, imageModels, videoStatus, current, onUse, onBoot,
         </p>
       )}
 
-      <ModelLinkBox freeGb={disk?.diskFreeGb ?? null} />
+      <ModelLinkBox freeGb={disk?.diskFreeGb ?? null} incoming={link} onIncomingRead={onLinkRead} />
 
       {files && files.length > 0 && !shown.length && <p className="muted">{words ? tr('Nothing found for "{0}".', query.trim()) : tr('No files in this category.')}</p>}
 

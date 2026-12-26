@@ -76,5 +76,22 @@ export function readRecipe(link) {
   }
 }
 
+/**
+ * O modelo de um endereço framesui://model?hf=autor/modelo&file=pasta/arquivo.safetensors (o botão de um site), como link da página dele
+ * no Hugging Face: a página Modelos lê e mostra, e nada baixa sem o clique. null: não é um link destes, ou está estragado.
+ * @param {string} link @returns {string | null}
+ */
+export function readModel(link) {
+  if (link.length > MAX_LINK || !URL.canParse(link)) return null
+  const { protocol, hostname, searchParams: q } = new URL(link)
+  const repo = q.get('hf') ?? ''
+  const file = q.get('file') ?? ''
+  if (protocol !== `${SCHEME}:` || hostname !== 'model' || !/^[\w-][\w.-]{0,95}\/[\w-][\w.-]{0,95}$/.test(repo)) return null
+  if (!file) return `https://huggingface.co/${repo}`
+  const parts = file.split('/')
+  if (parts.some(p => !p || p === '.' || p === '..')) return null
+  return `https://huggingface.co/${repo}/blob/main/${parts.map(encodeURIComponent).join('/')}`
+}
+
 /** O link no meio do que o Windows passa ao abrir o programa. @param {string[]} argv */
 export const linkIn = argv => argv.find(a => a.toLowerCase().startsWith(`${SCHEME}://`))

@@ -74,7 +74,7 @@ import { mcpHost } from './engine/mcphost.mjs'
 import { agentHost } from './engine/agenthost.mjs'
 import { makeBackup, readBackup, restoreBackup } from './engine/backup.mjs'
 import { restoreFiles } from './engine/recycle.mjs'
-import { linkIn, readRecipe, SCHEME } from './engine/recipe.mjs'
+import { linkIn, readModel, readRecipe, SCHEME } from './engine/recipe.mjs'
 
 // Um Frames só: dois abertos seriam dois motores disputando a placa e o mesmo histórico. O segundo traz a janela do primeiro e sai.
 if (!app.requestSingleInstanceLock()) app.exit(0)
@@ -85,10 +85,10 @@ app.on('second-instance', (_e, argv) => {
 })
 
 // "Abrir no FramesUI" (recipe.mjs): o link que chegou espera aqui até a tela buscar, porque ele pode ser o que abriu o app.
-/** @type {{ recipe: import('./engine/recipe.mjs').Recipe | null } | null} */
+/** @type {{ recipe: import('./engine/recipe.mjs').Recipe | null, model: string | null } | null} */
 let opened = null
 const takeLink = (/** @type {string} */ link) => {
-  opened = { recipe: readRecipe(link) }
+  opened = { recipe: readRecipe(link), model: readModel(link) }
   if (win && !win.isDestroyed()) win.webContents.send('frames:recipe')
 }
 
@@ -4881,8 +4881,8 @@ action('frames:models-folder', { name: 'models.folder', description: 'Open the c
   await shell.openPath(folder)
 })
 
-// A receita que chegou por um link (recipe.mjs), entregue uma vez só.
-action('frames:recipe-take', { name: 'app.recipe', description: 'The recipe that arrived by link, once.', risk: 'read', ui: true, input: obj() }, () => {
+// A receita ou o modelo que chegou por um link (recipe.mjs), entregue uma vez só.
+action('frames:recipe-take', { name: 'app.recipe', description: 'The recipe or model that arrived by link, once.', risk: 'read', ui: true, input: obj() }, () => {
   const got = opened
   opened = null
   return got
