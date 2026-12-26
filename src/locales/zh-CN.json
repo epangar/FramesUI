@@ -2136,6 +2136,9 @@
   "{0} controls that skip or mute other nodes were left out; those nodes stay as they were saved.": {
     "other": "{0} 个用于跳过或静音其他节点的控件未导入；这些节点保持保存时的状态。"
   },
+  "{0} pauses were left out; the workflow runs to the end without stopping there.": {
+    "other": "已省略 {0} 个暂停；工作流会一直运行到结束，不会在那里停下。"
+  },
   "Copy link": "复制链接",
   "FramesUI could not read this link.": "FramesUI 无法读取此链接。",
   "This image was made with a model that is not in this version of FramesUI: {0}.": "此图像使用的模型不在当前版本的 FramesUI 中：{0}。",

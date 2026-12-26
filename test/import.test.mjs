@@ -422,3 +422,52 @@ test('rgthree sem a extensão: Seed, Power Lora Loader e Any Switch viram o que 
   const types = p => Object.values(p).map(n => n.class_type).sort()
   assert.deepEqual(types(toPrompt(again.nodes, again.edges, cat).prompt), types(a.prompt))
 })
+
+test('mxToolkit sem a extensão: Seed, sliders, Stop e Reroute viram o que o motor tem', () => {
+  const wf = (stop = 0) => ({
+    nodes: [
+      { id: 1, type: 'CheckpointLoaderSimple', pos: [0, 0], outputs: [{ name: 'MODEL', type: 'MODEL' }, { name: 'CLIP', type: 'CLIP' }, { name: 'VAE', type: 'VAE' }], widgets_values: ['x.safetensors'] },
+      { id: 2, type: 'CLIPTextEncode', pos: [0, 0], inputs: [{ name: 'clip', type: 'CLIP' }], outputs: [{ name: 'CONDITIONING', type: 'CONDITIONING' }], widgets_values: ['a'] },
+      { id: 3, type: 'mxSlider2D', title: 'Tamanho', pos: [10, 20], outputs: [{ name: '', type: 'INT' }, { name: '', type: 'INT' }], widgets_values: [768, 768, 1024, 1024, 0, 0] },
+      { id: 4, type: 'EmptyLatentImage', pos: [0, 0], inputs: [{ name: 'width' }, { name: 'height' }], outputs: [{ name: 'LATENT', type: 'LATENT' }], widgets_values: [512, 512, 1] },
+      { id: 5, type: 'mxSeed', pos: [0, 0], outputs: [{ name: '', type: 'INT' }], widgets_values: [42913598] },
+      // O slider com casas decimais guarda o inteiro arredondado também.
+      { id: 6, type: 'mxSlider', title: 'Guidance', pos: [0, 0], outputs: [{ name: '', type: 'FLOAT' }], widgets_values: [3, 3.5, 1] },
+      { id: 7, type: 'mxSlider', pos: [0, 0], inputs: [{ name: 'Xi', link: null }, { name: 'Xf', link: null }, { name: 'isfloatX', link: null }], outputs: [{ name: '', type: 'INT' }], widgets_values: [9, 9, 0] },
+      { id: 8, type: 'KSampler', pos: [0, 0], inputs: ['model', 'positive', 'negative', 'latent_image', 'seed', 'cfg', 'steps'].map(name => ({ name, type: '*' })), outputs: [{ name: 'LATENT', type: 'LATENT' }], widgets_values: [1, 'fixed', 20, 8, 'euler', 'simple', 1] },
+      { id: 9, type: 'mxReroute', pos: [0, 0], inputs: [{ name: '', type: '*' }], outputs: [{ name: '', type: 'LATENT' }] },
+      { id: 10, type: 'VAEDecode', pos: [0, 0], inputs: [{ name: 'samples' }, { name: 'vae' }], outputs: [{ name: 'IMAGE', type: 'IMAGE' }] },
+      { id: 11, type: 'mxStop', mode: stop, pos: [0, 0], inputs: [{ name: 'In', type: 'IMAGE' }], outputs: [{ name: 'IMAGE', type: 'IMAGE' }] },
+      { id: 12, type: 'SaveImage', pos: [0, 0], inputs: [{ name: 'images' }], widgets_values: ['Frames'] },
+    ],
+    links: [[1, 1, 0, 8, 0, 'MODEL'], [2, 1, 1, 2, 0, 'CLIP'], [3, 2, 0, 8, 1, 'C'], [4, 2, 0, 8, 2, 'C'], [5, 3, 0, 4, 0, 'INT'], [6, 3, 1, 4, 1, 'INT'], [7, 4, 0, 8, 3, 'LATENT'], [8, 5, 0, 8, 4, 'INT'],
+      [9, 6, 0, 8, 5, 'FLOAT'], [10, 7, 0, 8, 6, 'INT'], [11, 8, 0, 9, 0, 'LATENT'], [12, 9, 0, 10, 0, 'LATENT'], [13, 1, 2, 10, 1, 'VAE'], [14, 10, 0, 11, 0, 'IMAGE'], [15, 11, 0, 12, 0, 'IMAGE']],
+  })
+  const flow = importFlow(wf(), catalog)
+  assert.deepEqual(flow.warnings, ['1 pause was left out; the workflow runs to the end without stopping there.'])
+  assertEdgesValid(flow.nodes, flow.edges)
+  const { prompt, errors } = toPrompt(flow.nodes, flow.edges, catalog)
+  assert.deepEqual(errors, {})
+  const value = ([id, slot]) => [prompt[id].class_type, prompt[id].inputs.value, slot]
+  assert.deepEqual(['width', 'height'].map(k => value(prompt['4'].inputs[k])), [['PrimitiveInt', 768, 0], ['PrimitiveInt', 1024, 0]])
+  assert.deepEqual(['seed', 'cfg', 'steps'].map(k => value(prompt['8'].inputs[k])), [['PrimitiveInt', 42913598, 0], ['PrimitiveFloat', 3.5, 0], ['PrimitiveInt', 9, 0]])
+  assert.deepEqual([prompt['10'].inputs.samples, prompt['12'].inputs.images], [['8', 0], ['10', 0]])
+  assert.deepEqual(['3', '3~2', '5', '6', '7'].map(id => flow.nodes.find(n => n.id === id).title), ['Tamanho (X)', 'Tamanho (Y)', 'Seed', 'Guidance', undefined])
+  assert.equal(flow.nodes.some(n => n.random), false, 'a seed dela só muda no clique')
+  assert.deepEqual(importFlow(wf(4), catalog).warnings, [], 'pulado, o Stop não parava')
+  // Um PrimitiveNode que escolhe o decimal vale igual antes ou depois do slider no arquivo.
+  for (const add of ['push', 'unshift']) {
+    const fed = wf()
+    Object.assign(fed.nodes.find(n => n.id === 6), { inputs: [{ name: 'isfloatX' }], widgets_values: [3, 3.5, 0] })
+    fed.nodes[add]({ id: 20, type: 'PrimitiveNode', pos: [0, 0], outputs: [{ name: 'INT', type: 'INT' }], widgets_values: [1, 'fixed'] })
+    fed.links.push([16, 20, 0, 6, 0, 'INT'])
+    const got = importFlow(fed, catalog)
+    assert.deepEqual([got.nodes.find(n => n.id === '6')].map(n => [n.type, n.values.value]), [['PrimitiveFloat', 3.5]], add)
+  }
+  // Exportar e abrir de novo dá os mesmos valores.
+  const back = importFlow(JSON.parse(JSON.stringify(toWorkflow(flow.nodes, flow.edges, [], catalog))), catalog)
+  const again = toPrompt(back.nodes, back.edges, catalog)
+  assert.deepEqual(again.errors, {})
+  const numbers = p => Object.values(p).filter(n => /^Primitive/.test(n.class_type)).map(n => n.inputs.value).sort()
+  assert.deepEqual(numbers(again.prompt), numbers(prompt))
+})

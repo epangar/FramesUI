@@ -2136,6 +2136,9 @@
   "{0} controls that skip or mute other nodes were left out; those nodes stay as they were saved.": {
     "other": "ほかのノードをスキップまたはミュートするコントロール {0} 個は省かれました。それらのノードは保存時の状態のままです。"
   },
+  "{0} pauses were left out; the workflow runs to the end without stopping there.": {
+    "other": "一時停止 {0} 個は省かれました。ワークフローはそこで止まらず最後まで実行されます。"
+  },
   "Copy link": "リンクをコピー",
   "FramesUI could not read this link.": "このリンクを読み取れませんでした。",
   "This image was made with a model that is not in this version of FramesUI: {0}.": "この画像は、このバージョンの FramesUI にないモデルで作られています: {0}。",
