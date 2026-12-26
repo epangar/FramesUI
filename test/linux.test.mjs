@@ -46,8 +46,10 @@ test('espaço livre: a raiz do disco no Windows; no Linux, a pasta mais perto qu
 })
 
 test('uv e socket por sistema', () => {
-  assert.match(uvPackage('win32'), /uv-x86_64-pc-windows-msvc\.zip$/)
-  assert.match(uvPackage('linux'), /uv-x86_64-unknown-linux-gnu\.tar\.gz$/)
+  assert.match(uvPackage('win32').url, /uv-x86_64-pc-windows-msvc\.zip$/)
+  assert.match(uvPackage('linux').url, /uv-x86_64-unknown-linux-gnu\.tar\.gz$/)
+  assert.match(uvPackage('win32').sha256, /^[0-9a-f]{64}$/)
+  assert.match(uvPackage('linux').sha256, /^[0-9a-f]{64}$/)
   assert.match(pipeName('C:/x/frames', 'win32'), /^\\\\\.\\pipe\\framesui-mcp-[0-9a-f]{16}$/)
   assert.match(pipeName('/home/x/.config/frames', 'linux'), /framesui-mcp-[0-9a-f]{16}\.sock$/)
   assert.notEqual(pipeName('/home/a/.config/frames', 'linux'), pipeName('/home/b/.config/frames', 'linux'), 'um socket por perfil')

@@ -17,14 +17,16 @@ import { halted, paceText, speedometer } from './speed.mjs'
  * antes da troca (engineKind diz quando ele ainda é usado).
  * Cada um tem a sua pasta, o seu Python e a sua versão (lida do arquivo de versão dele: o Frames Engine também traz o
  * comfyui_version.py, da base). Sem git no PC, o mesmo código vem como zip da versão fixada.
+ * commit: o código exato da tag. Uma tag pode ser movida no GitHub; o commit não: é ele que diz o que se instala. Mudou a tag, muda junto
+ * (git ls-remote <repo> 'refs/tags/<tag>*'; numa tag anotada, o da linha com ^{}).
  * Os dados (modelos, histórico, ajustes, extensões baixadas) ficam em <home>/data, os mesmos para os dois.
  */
 export const ENGINES = {
   comfy: {
     name: 'ComfyUI',
     tag: 'v0.48.0',
+    commit: '96489a738aa2b10cf8505d63348543d5d9e0595a',
     repo: 'https://github.com/Comfy-Org/ComfyUI.git',
-    zip: 'https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/v0.48.0.zip',
     dir: 'engine',
     versionFile: 'comfyui_version.py',
     extensions: 'extensions',
@@ -32,8 +34,8 @@ export const ENGINES = {
   frames: {
     name: 'Frames Engine',
     tag: 'v1.2.0',
+    commit: '13ee5c974e26974fe2fbbff36a98ed32522e73bd',
     repo: 'https://github.com/joshsegatt/frames-engine.git',
-    zip: 'https://github.com/joshsegatt/frames-engine/archive/refs/tags/v1.2.0.zip',
     dir: 'engine-frames',
     versionFile: 'frames_engine_version.py',
     extensions: 'extensions-frames',
@@ -167,9 +169,18 @@ export const engineLabel = (kind, installed) =>
   installed ? `${engineId(kind, installed)}${installed !== ENGINES[kind].tag ? ` (wanted ${ENGINES[kind].tag})` : ''}` : `${engineId(kind)} (not installed)`
 // Sem uv no PC: o uv oficial, versão fixada (instala o Python e as bibliotecas do motor).
 export const UV_VERSION = '0.11.7'
-/** O pacote do uv para o sistema: zip no Windows, .tar.gz (com uma pasta dentro) no Linux. @param {NodeJS.Platform} [platform] */
-export const uvPackage = (platform = process.platform) =>
-  `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${platform === 'win32' ? 'uv-x86_64-pc-windows-msvc.zip' : 'uv-x86_64-unknown-linux-gnu.tar.gz'}`
+/**
+ * O pacote do uv para o sistema: zip no Windows, .tar.gz (com uma pasta dentro) no Linux. O sha256 é o publicado ao lado dele
+ * (<endereço>.sha256): mudou a versão, muda junto.
+ * @param {NodeJS.Platform} [platform]
+ */
+export const uvPackage = (platform = process.platform) => {
+  const [file, sha256] =
+    platform === 'win32'
+      ? ['uv-x86_64-pc-windows-msvc.zip', 'fe0c7815acf4fc45f8a5eff58ed3cf7ae2e15c3cf1dceadbd10c816ec1690cc1']
+      : ['uv-x86_64-unknown-linux-gnu.tar.gz', '6681d691eb7f9c00ac6a3af54252f7ab29ae72f0c8f95bdc7f9d1401c23ea868']
+  return { url: `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${file}`, sha256 }
+}
 
 // Tabela do docs/installation.md do ComfyUI (ROCm 10 no Windows).
 /** @type {[RegExp, string][]} */
@@ -476,10 +487,10 @@ const has = cmd =>
 // O tar do Windows (bsdtar) abre zip; o do Git, que às vezes vem antes no PATH, não.
 export const tar = () => (process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar')
 
-/** @param {string} url @param {string} file @param {(line: string) => void} log @param {(p: { received: number, total: number }) => void} [onProgress] */
-async function fetchTo(url, file, log, onProgress) {
+/** @param {string} url @param {string} file @param {(line: string) => void} log @param {Parameters<typeof fetchFile>[2]} [opts] */
+async function fetchTo(url, file, log, opts) {
   log(`Downloading ${url}`)
-  await fetchFile(url, file, { onProgress })
+  await fetchFile(url, file, opts)
 }
 
 /**
@@ -494,13 +505,32 @@ export async function ensureUv(home, log, { preferDownload = false } = {}) {
   mkdirSync(dir, { recursive: true })
   const win = process.platform === 'win32'
   const zip = path.join(dir, win ? 'uv.zip' : 'uv.tar.gz')
-  await fetchTo(uvPackage(), zip, log)
+  const { url, sha256 } = uvPackage()
+  await fetchTo(url, zip, log, { sha256 })
   // O .tar.gz do Linux traz uma pasta (uv-x86_64-unknown-linux-gnu/uv); o zip do Windows, o uv.exe solto.
   await run(tar(), ['-xf', zip, '-C', dir, ...(win ? [] : ['--strip-components=1'])], { log })
   rmSync(zip, { force: true })
   if (!existsSync(exe)) throw new Error(tr('The uv package did not include uv.exe.'))
   return exe
 }
+
+/**
+ * Clona a tag e confere o commit. false: a tag aponta para outro código, e a pasta clonada foi apagada.
+ * @param {{ tag: string, commit: string, repo: string }} source @param {string} engine @param {(line: string) => void} log
+ */
+export async function cloneEngine({ tag, commit, repo }, engine, log) {
+  await run('git', ['clone', '--progress', '--depth', '1', '--branch', tag, repo, engine], { log })
+  let head = ''
+  // safe.directory: num disco de outro dono (ou sem dono, como o exFAT) o git clona e depois se recusa a ler o que clonou.
+  await run('git', ['-c', 'safe.directory=*', '-C', engine, 'rev-parse', 'HEAD'], { log: line => (head = /^[0-9a-f]{40}$/.exec(line.trim())?.[0] ?? head) }).catch(() => {})
+  if (head === commit) return true
+  log(`The tag ${tag} points to ${head || 'an unreadable commit'}, not ${commit}; downloading that commit instead`)
+  rmSync(engine, { recursive: true, force: true })
+  return false
+}
+
+/** O pacote do commit: .zip no Windows; .tar.gz no Linux, em que o tar não abre zip (o GitHub gera os dois). @param {{ repo: string, commit: string }} source @param {NodeJS.Platform} [platform] */
+export const enginePackage = ({ repo, commit }, platform = process.platform) => `${repo.replace(/\.git$/, '')}/archive/${commit}${platform === 'win32' ? '.zip' : '.tar.gz'}`
 
 /**
  * Código do motor em <engine>: git clone, ou o zip da mesma versão quando não há git.
@@ -516,18 +546,18 @@ export async function fetchEngine(home, engine, log, { preferDownload = false, k
       if (part === null) log(line)
       else onPart(part)
     }
-    return run('git', ['clone', '--progress', '--depth', '1', '--branch', source.tag, source.repo, engine], { log: say })
+    if (await cloneEngine(source, engine, say)) return
   }
-  // O tar do Linux não abre zip: lá vem o .tar.gz da mesma versão (o GitHub gera os dois).
-  const archive = process.platform === 'win32' ? source.zip : source.zip.replace(/\.zip$/, '.tar.gz')
   const zip = path.join(home, `${source.dir}${process.platform === 'win32' ? '.zip' : '.tar.gz'}`)
   const tmp = path.join(home, `${source.dir}.tmp`)
   rmSync(tmp, { recursive: true, force: true })
   mkdirSync(tmp, { recursive: true })
   // O GitHub monta o pacote na hora e nem sempre diz o tamanho: aí só os MB que já vieram.
-  await fetchTo(archive, zip, log, p => onPart(p.total ? (p.received / p.total) * 0.9 : 0, p.total ? sizes(p.received, p.total) : tr('{0} MB', num(p.received / 2 ** 20))))
+  await fetchTo(enginePackage(source), zip, log, {
+    onProgress: p => onPart(p.total ? (p.received / p.total) * 0.9 : 0, p.total ? sizes(p.received, p.total) : tr('{0} MB', num(p.received / 2 ** 20))),
+  })
   await run(tar(), ['-xf', zip, '-C', tmp], { log })
-  // O zip traz uma pasta só (ComfyUI-<versão> ou frames-engine-<versão>); ela vira a pasta do motor.
+  // O zip traz uma pasta só (ComfyUI-<commit> ou frames-engine-<commit>); ela vira a pasta do motor.
   const [inner] = readdirSync(tmp)
   if (!inner || !existsSync(path.join(tmp, inner, 'main.py'))) throw new Error(tr('The engine package arrived incomplete.'))
   renameSync(path.join(tmp, inner), engine)
