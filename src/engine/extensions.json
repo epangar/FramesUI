@@ -899,5 +899,24 @@
     "nodes": [
       "WanMoEScheduler"
     ]
+  },
+  {
+    "id": "comfyui-krea2-conditioning",
+    "repo": "huwhitememes/comfyui-krea2-conditioning",
+    "commit": "729cda4fade982988a375b01928f515458407a5c",
+    "date": "2026-06-26",
+    "license": "Apache-2.0",
+    "title": "Krea 2 Conditioning Control",
+    "description": "Krea 2 reads the prompt in 12 layers: this node gives more weight to the ones with the fine detail, or to the ones you choose.",
+    "notes": [
+      "Only for Krea 2. With other models it changes nothing, or changes the image in ways it was not made for, without a warning.",
+      "Keep renormalize on and multiplier near 1: the author saw flaws in the skin and faces changing when the whole prompt gets much stronger.",
+      "The weights you type count only with the preset on custom. Krea 2 needs 12 of them, and another amount gives no warning."
+    ],
+    "bytes": 6633921,
+    "digest": "sha256:05e4cbf064942c65d2d77aef2228911355feb43aeb7c0ec338efb276bbbe8775",
+    "nodes": [
+      "ConditioningKrea2Rebalance"
+    ]
   }
 ]

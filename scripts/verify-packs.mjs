@@ -54,6 +54,8 @@ const CUTOFF = 'ComfyUI_Cutoff'
 const cutter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CUTOFF))
 const MOE = 'ComfyUI-WanMoEScheduler'
 const shifter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === MOE))
+const LAYERS = 'comfyui-krea2-conditioning'
+const layerer = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LAYERS))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -1143,7 +1145,48 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das vinte.
+  // A Krea 2 Conditioning Control, no leitor em miniatura da Cutoff, como se o que ele escreve fossem 4 camadas: cada uma tem de sair
+  // multiplicada pelo peso dela, e nada mais.
+  await openList()
+  const layerRow = `document.getElementById('ext-${LAYERS}')`
+  await press(layerRow, 'Instalar')
+  await waitFor('aviso', `!!${layerRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${layerRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, layerRow)
+  await js(`${layerRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-41-camadas')
+  fail(JSON.stringify(await nodesOf(LAYERS)) === JSON.stringify(layerer.nodes) && pip('freeze') === freezeBefore, `Os nós da Krea 2 Conditioning Control não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(LAYERS)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const tuned = (preset = 'custom', per_layer_weights = '2, 1, 1, 3', renormalize = false, multiplier = 1) => node('ConditioningKrea2Rebalance', { conditioning: ['e', 0], preset, per_layer_weights, multiplier, renormalize })
+    const got = await run({
+      c: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('CLIPTextEncode', { clip: ['c', 0], text: 'a red cat, a blue dog' }),
+      e0: see('e'), w: tuned(), w0: see('w'), k: tuned('custom', '2, 1, 1, 3', true), k0: see('k'), s: tuned('uniform', '', true), s0: see('s'), m: tuned('uniform', '', true, 2), m0: see('m'),
+    })
+    /** Seis números do começo de cada palavra, da primeira camada, e seis do fim, da última. @param {string} k */
+    const rows = k => (String(got.texts?.[`${k}0`]?.[0]).match(/\[[^[\]]*\.\d*[^[\]]*\]/g) ?? []).slice(0, 12).map(r => (r.match(/-?\d+\.\d*(?:e[+-]\d+)?/g) ?? []).map(Number))
+    /** Cada número multiplicado pelo peso da camada dele. @param {string} k @param {number} first @param {number} last */
+    const times = (k, first, last) => rows(k).every((r, i) => r.length === 12 && r.every((v, j) => Math.abs(v - rows('e')[i][j] * (j < 6 ? first : last)) <= 1e-3 * Math.max(1, Math.abs(v))))
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && ['e', 'w', 'k', 's', 'm'].every(k => rows(k).length === 12), `A Krea 2 Conditioning Control não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(times('w', 2, 3) && times('s', 1, 1) && times('m', 2, 2), 'A Krea 2 Conditioning Control não deu a cada camada o peso pedido.')
+    const kept = rows('k')[1][0] / rows('w')[1][0]
+    fail(kept > 0.3 && kept < 0.9 && times('k', 2 * kept, 3 * kept), `O renormalize não mudou só a força do pedido: ${kept}`)
+    const bad = await run({ c: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('CLIPTextEncode', { clip: ['c', 0], text: 'x' }), w: tuned('custom', 'a, b'), w0: see('w') })
+    fail(!bad.ok, 'A Krea 2 Conditioning Control aceitou letras no lugar dos pesos.')
+    // No editor: o nó aberto com o preset e os pesos.
+    const small = { 1: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'krea2', device: 'default' }), 2: node('CLIPTextEncode', { clip: ['1', 0], text: 'a red cat, a blue dog' }), 3: { ...tuned('detail', '', true), inputs: { ...tuned('detail', '1, 1', true).inputs, conditioning: ['2', 0] } } }
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(small))}], 'camadas.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o preset detail no editor', `document.querySelectorAll('.react-flow__node-frames').length === 3 && [...document.querySelectorAll('.react-flow__node-frames select')].some(s => s.value === 'detail')`, 20)
+    await sleep(800)
+    await shot('packs-42-camadas-editor')
+    console.log(`Krea 2 Conditioning Control: ${layerer.nodes.length} nó, o da lista; bibliotecas iguais; cada camada sai com o peso pedido; pesos iguais, igual ao motor; renormalize muda só a força (${kept.toFixed(2)}); letras no lugar dos pesos param`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das vinte e uma.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -1152,7 +1195,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}, ${cutoffRow}, ${moeRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}, ${cutoffRow}, ${moeRow}, ${layerRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -1162,6 +1205,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(layerRow, 'Remover')
+  await waitFor('aviso de remover', `!!${layerRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${layerRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, layerRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', LAYERS)) && pip('freeze') === freezeBefore && !(await nodesOf(LAYERS)).length && (await nodesOf(MOE)).length === shifter.nodes.length, 'Remover a Krea 2 Conditioning Control mexeu em mais do que ela.')
 
   await press(moeRow, 'Remover')
   await waitFor('aviso de remover', `!!${moeRow}.querySelector('.ext-confirm')`, 5)
