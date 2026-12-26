@@ -1,6 +1,7 @@
 // Abre o app real e grava os prints e vídeos da documentação e do README em site/public/media/<idioma>.
 // FRAMES_HOME precisa apontar para uma pasta com o motor, os modelos e um histórico apresentável. Uso: node scripts/docs-media.mjs en [cena...]
-// Numa pasta vazia, "stock" vem primeiro: gera as imagens que aparecem no Histórico. Sem cena nenhuma, faz todas menos ela.
+// Numa pasta vazia, "stock" vem primeiro: gera as imagens que aparecem no Histórico. Sem cena nenhuma, faz todas menos as de ASKED.
+// O vídeo dos posts ("launch": escrever, gerar e abrir os nós, sem corte) e a parte dele que não usa a placa ("nodes") vão para .verify/lancamento.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -17,6 +18,7 @@ setLang(lang)
 const FOX = lang === 'pt-BR' ? 'uma raposa-vermelha numa floresta com neve, hora dourada, cinematográfico' : 'a red fox in a snowy forest, golden hour, cinematic'
 const WAVES = lang === 'pt-BR' ? 'ondas chegando a uma praia de areia preta ao entardecer, câmera avançando devagar, cinematográfico' : 'waves rolling onto a black sand beach at dusk, slow dolly forward, cinematic'
 /** O Histórico de uma pasta vazia: a parede de imagens que o guia mostra, com formatos variados. */
+const ASKED = ['stock', 'launch', 'nodes']
 const STOCK = [
   ['a humpback whale gliding through golden clouds above a misty mountain valley, cinematic surreal wide shot', '16:9'],
   ['close-up portrait of an old fisherman in a yellow raincoat, rain on his face, harbor lights behind', '4:5'],
@@ -47,14 +49,22 @@ try {
     writeFileSync(path.join(out, `${name}.jpg`), await grab(88))
     console.log(`${name}.jpg`)
   }
-  /** Grava a tela enquanto job roda. @param {string} name @param {() => Promise<void>} job */
-  const film = async (name, job) => {
+  // Um clique durante a captura cai no ponto errado da tela: um espera o outro.
+  let turn = Promise.resolve()
+  const alone = (/** @type {() => Promise<any>} */ job) => {
+    const done = turn.then(job)
+    turn = done.catch(() => {})
+    return done
+  }
+  /** Grava a tela enquanto job roda. @param {string} name @param {() => Promise<void>} job @param {{ dir?: string, width?: number, crf?: number }} [as] */
+  const film = async (name, job, { dir: to = out, width = 1280, crf = 25 } = {}) => {
+    mkdirSync(to, { recursive: true })
     const dir = mkdtempSync(path.join(os.tmpdir(), 'frames-docs-'))
     const times = []
     let on = true
     const loop = (async () => {
       while (on) {
-        const shot = await grab(92)
+        const shot = await alone(() => grab(92))
         writeFileSync(path.join(dir, `${times.length}.jpg`), shot)
         times.push(Date.now())
       }
@@ -63,12 +73,19 @@ try {
     on = false
     await loop
     writeFileSync(path.join(dir, 'list.txt'), times.map((t, i) => `file '${i}.jpg'\nduration ${(((times[i + 1] ?? t + 80) - t) / 1000).toFixed(3)}`).join('\n'))
-    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-i', path.join(dir, 'list.txt'), '-vf', 'fps=24,scale=1280:-2', '-an', '-c:v', 'libx264', '-preset', 'slow', '-crf', '25', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(out, `${name}.mp4`)])
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'concat', '-i', path.join(dir, 'list.txt'), '-vf', `fps=24,scale=${width}:-2`, '-an', '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', path.join(to, `${name}.mp4`)])
     rmSync(dir, { recursive: true, force: true })
     console.log(`${name}.mp4: ${((times.at(-1) - times[0]) / 1000).toFixed(0)}s, ${times.length} quadros`)
   }
   let at = [700, 400]
-  const mouse = (x, y, type = 'mouseMoved', more = {}) => ((at = [x, y]), cdp('Input.dispatchMouseEvent', { type, x, y, ...more }))
+  let pointer = false
+  const mouse = async (x, y, type = 'mouseMoved', more = {}) => {
+    at = [x, y]
+    if (pointer) await js(`document.querySelector('#pointer').style.translate = '${x}px ${y}px'`)
+    await cdp('Input.dispatchMouseEvent', { type, x, y, ...more })
+    // O menu que o clique abriu fica por cima de tudo: o cursor sobe de novo.
+    if (pointer && type === 'mouseReleased') await js(`(p => { p.hidePopover(); p.showPopover() })(document.querySelector('#pointer'))`)
+  }
   /** Leva o mouse até lá como uma pessoa levaria. */
   const glide = async (x, y, ms = 450) => {
     const [x0, y0] = at
@@ -88,7 +105,9 @@ try {
   const click = async (/** @type {string} */ find) => {
     const [x, y, w, h] = await box(find)
     await glide(x + w / 2, y + h / 2)
-    for (const type of ['mousePressed', 'mouseReleased']) await mouse(...at, type, { button: 'left', clickCount: 1 })
+    await alone(async () => {
+      for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await mouse(...at, type, type === 'mouseMoved' ? {} : { button: 'left', clickCount: 1 })
+    })
     await sleep(250)
   }
   const button = (/** @type {string} */ text, scope = 'button, label.btn') => `[...document.querySelectorAll(${JSON.stringify(scope)})].find(b => b.textContent.trim() === ${JSON.stringify(text)})`
@@ -136,6 +155,59 @@ try {
     await sleep(1200)
   }
 
+  /** Do resultado aos nós, pelo menu, como uma pessoa faria. */
+  const showNodes = async () => {
+    await click('document.querySelector(".result figcaption [popovertarget=result-more]")')
+    await sleep(500)
+    await click(button(tr('Open in Workflow')))
+    await waitFor('nós', 'document.querySelectorAll(".react-flow__node").length > 4', 60)
+    await sleep(700)
+    await click('[...document.querySelectorAll(".flow-zoom button")].at(-1)')
+    await glide(1010, 560, 700)
+    await sleep(2200)
+  }
+  /** Gera uma imagem antes, para o vídeo mostrar o tempo normal, sem a primeira carga, e devolve o que filmar: do texto ao resultado. */
+  const firstImage = async () => {
+    await nav('home')
+    await shape('16:9')
+    const first = await shownSrc()
+    await write('a paper boat on a puddle, city lights')
+    await click('document.querySelector(".composer .btn.primary")')
+    await result(first)
+    await nav('home')
+    const before = await shownSrc()
+    return async () => {
+      await sleep(500)
+      await write(FOX)
+      await click('document.querySelector(".composer .btn.primary")')
+      await glide(690, 300)
+      await result(before)
+      await sleep(1500)
+    }
+  }
+  /** Para os posts: 16:9, o editor sem as abas de outras provas e o cursor desenhado, porque a captura não traz o do Windows. */
+  const stageForPosts = async () => {
+    await js(`for (const k of Object.keys(localStorage)) if (k.startsWith('frames.flow')) localStorage.removeItem(k)`)
+    await cdp('Page.reload')
+    await sleep(1500)
+    await waitFor('motor ligado', '!!document.querySelector(".foot .ready")', 60)
+    await waitFor('lista de modelos', '[...document.querySelectorAll(".model-card option")].some(o => /Z-Image/.test(o.textContent))', 30)
+    await model('/Z-Image/')
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 1440, height: 810, deviceScaleFactor: 1.5, mobile: false })
+    await js(`(() => {
+      const p = document.createElement('div')
+      p.id = 'pointer'
+      p.popover = 'manual'
+      p.style.cssText = 'position:fixed;inset:0 auto auto 0;margin:0;padding:0;border:0;background:none;overflow:visible;pointer-events:none'
+      p.innerHTML = '<svg width="22" height="28" viewBox="0 0 22 28" style="display:block"><path d="M2 1.5v20l5-4.6 3.3 7.9 3.8-1.6-3.3-7.7h6.8z" fill="#fff" stroke="#000" stroke-width="1.4" stroke-linejoin="round"/></svg>'
+      document.body.append(p)
+      p.showPopover()
+    })()`)
+    pointer = true
+    await mouse(...at)
+  }
+  const POSTS = { dir: path.resolve('.verify', 'lancamento'), width: 1920, crf: 18 }
+
   await waitFor('lista de modelos', '[...document.querySelectorAll(".model-card option")].some(o => /Z-Image/.test(o.textContent))', 30)
   await model('/Z-Image/')
   /** @type {Record<string, () => Promise<void>>} */
@@ -168,24 +240,27 @@ try {
       await js('document.querySelector(".work").scrollTo(0, 0)')
     },
     generate: async () => {
-      // Uma antes, para o vídeo mostrar o tempo normal, sem a primeira carga.
-      await nav('home')
-      await shape('16:9')
-      let before = await shownSrc()
-      await write('a paper boat on a puddle, city lights')
-      await click('document.querySelector(".composer .btn.primary")')
-      await result(before)
-      await nav('home')
-      before = await shownSrc()
-      await film('generate', async () => {
-        await sleep(500)
-        await write(FOX)
-        await click('document.querySelector(".composer .btn.primary")')
-        await glide(690, 300)
-        await result(before)
-        await sleep(1500)
-      })
+      await film('generate', await firstImage())
       await still('result')
+    },
+    launch: async () => {
+      await stageForPosts()
+      const image = await firstImage()
+      // O campo começa vazio: sem o pedido da imagem de antes.
+      await js('document.querySelector(".composer textarea").select(); document.execCommand("delete")')
+      if (await js('document.querySelector(".composer textarea").value')) throw new Error('O campo não ficou vazio')
+      await film('launch', async () => {
+        await image()
+        await showNodes()
+      }, POSTS)
+    },
+    nodes: async () => {
+      await stageForPosts()
+      await open(FOX)
+      await film('nodes', async () => {
+        await sleep(600)
+        await showNodes()
+      }, POSTS)
     },
     edit: async () => {
       // Uma antes: o vídeo mostra o tempo de sempre, não o da primeira carga do modelo.
@@ -346,7 +421,7 @@ try {
       await still('carousel')
     },
   }
-  for (const [name, scene] of Object.entries(scenes)) if (only.length ? only.includes(name) : name !== 'stock') await scene()
+  for (const [name, scene] of Object.entries(scenes)) if (only.length ? only.includes(name) : !ASKED.includes(name)) await scene()
 } finally {
   app.close()
 }
