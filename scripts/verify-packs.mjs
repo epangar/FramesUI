@@ -26,6 +26,8 @@ const SAVER = 'ComfyUI-Image-Saver'
 const saver = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === SAVER))
 const LOGIC = 'ComfyUI-Logic'
 const logic = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LOGIC))
+const SELECT = 'ComfyUI-Image-Selector'
+const selector = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === SELECT))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -376,8 +378,64 @@ try {
   await shot('packs-12-logica-editor')
   console.log(`Logic: ${logic.nodes.length} nós, os da lista; bibliotecas iguais; comparou e escolheu texto e imagem; no editor, 11 nós e 11 ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+  await openList()
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das seis.
+  // A Image Selector: quatro imagens de cores diferentes num lote, e a cor de cada uma que passou, lida no pixel.
+  const selectRow = `document.getElementById('ext-${SELECT}')`
+  await press(selectRow, 'Instalar')
+  await waitFor('aviso', `!!${selectRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${selectRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, selectRow)
+  await js(`${selectRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-13-seletor')
+  fail(JSON.stringify(await nodesOf(SELECT)) === JSON.stringify([...selector.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Image Selector não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(SELECT)}`)
+  const COLORS = { vermelha: 0xff0000, verde: 0x00ff00, azul: 0x0000ff, branca: 0xffffff }
+  const paint = (/** @type {number} */ color) => ({ class_type: 'EmptyImage', inputs: { width: 64, height: 64, batch_size: 1, color } })
+  const join = (/** @type {string} */ a, /** @type {string} */ b) => ({ class_type: 'ImageBatch', inputs: { image1: [a, 0], image2: [b, 0] } })
+  const show = (/** @type {string} */ id) => ({ class_type: 'PreviewImage', inputs: { images: [id, 0] } })
+  const batch = { 1: paint(COLORS.vermelha), 2: paint(COLORS.verde), 3: paint(COLORS.azul), 4: paint(COLORS.branca), 5: join('1', '2'), 6: join('5', '3'), 7: join('6', '4') }
+  /** O que passou em cada pedido, na ordem. */
+  const WANT = { '2,4': 'verde branca', '1:3': 'vermelha verde', '3:': 'azul branca', '4,1': 'branca vermelha', 9: 'vermelha verde azul branca' }
+  const asks = Object.keys(WANT)
+  const picked = await run({
+    ...batch,
+    ...Object.fromEntries(asks.flatMap((selected_indexes, i) => [[`s${i}`, { class_type: 'ImageSelector', inputs: { images: ['7', 0], selected_indexes } }], [`v${i}`, show(`s${i}`)]])),
+    d: { class_type: 'ImageDuplicator', inputs: { images: ['5', 0], dup_times: 2 } }, dv: show('d'),
+    // Latente de 2x2x4: 16 números por item, e o texto mostra todos.
+    l: { class_type: 'EmptyLatentImage', inputs: { width: 16, height: 16, batch_size: 4 } }, m: { class_type: 'SolidMask', inputs: { value: 1, width: 16, height: 16 } },
+    lm: { class_type: 'SetLatentNoiseMask', inputs: { samples: ['l', 0], mask: ['m', 0] } },
+    ls: { class_type: 'LatentSelector', inputs: { latent_image: ['lm', 0], selected_indexes: '2:' } }, ld: { class_type: 'LatentDuplicator', inputs: { latent_image: ['ls', 0], dup_times: 2 } },
+    t0: see('lm'), t1: see('ls'), t2: see('ld'),
+  })
+  fail(picked.ok && !Object.keys(picked.nodeErrors ?? {}).length, `A Image Selector não rodou: ${JSON.stringify(picked).slice(0, 600)}`)
+  /** As cores das imagens que um nó mostrou. @param {string} node */
+  const colorsOf = node => js(`Promise.all(${JSON.stringify(picked.results.filter((/** @type {any} */ x) => x.node === node).map((/** @type {any} */ x) => x.src))}.map(src => new Promise((ok, no) => {
+    const i = new Image(); i.crossOrigin = 'anonymous'; i.onerror = () => no(new Error(src))
+    i.onload = () => { const c = document.createElement('canvas').getContext('2d'); c.drawImage(i, 0, 0); const [r, g, b] = c.getImageData(9, 9, 1, 1).data; ok(r * 65536 + g * 256 + b) }
+    i.src = src
+  })))`).then((/** @type {number[]} */ all) => all.map(c => Object.entries(COLORS).find(([, v]) => v === c)?.[0] ?? c).join(' '))
+  for (const [i, ask] of asks.entries()) fail((await colorsOf(`v${i}`)) === WANT[/** @type {keyof typeof WANT} */ (ask)], `Pedido "${ask}": passou ${await colorsOf(`v${i}`)}`)
+  fail((await colorsOf('dv')) === 'vermelha verde vermelha verde', `Repetir o lote: ${await colorsOf('dv')}`)
+  const zeros = (/** @type {string} */ id) => (picked.texts[id][0].split('mask')[0].match(/0\./g) ?? []).length / 16
+  fail(zeros('t0') === 4 && zeros('t1') === 3 && zeros('t2') === 6, `Latentes: ${zeros('t0')}, ${zeros('t1')}, ${zeros('t2')} em vez de 4, 3 e 6`)
+  fail(picked.texts.t0[0].includes('noise_mask') && !picked.texts.t1[0].includes('noise_mask'), 'A nota sobre a máscara do latente não bate com o que o nó faz.')
+
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
+  await waitFor('editor', '!!document.querySelector(".flow")', 60)
+  const chosenFlow = { ...batch, 8: { class_type: 'ImageSelector', inputs: { images: ['7', 0], selected_indexes: '2,4' } }, 9: show('8') }
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(chosenFlow))}], 'seletor.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+  await waitFor('nós da Image Selector no editor', 'document.querySelectorAll(".react-flow__node").length === 9', 20)
+  await sleep(800)
+  fail(!(await js('!!document.querySelector(".flow-need")')) && (await js('document.querySelectorAll(".react-flow__edge").length')) === 8, `O editor perdeu ligações da Image Selector: ${await js('document.querySelectorAll(".react-flow__edge").length')} de 8`)
+  await js(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`)
+  await waitFor('as escolhidas no nó', `document.querySelectorAll('.react-flow__node img').length >= 1`, 60)
+  await sleep(600)
+  await shot('packs-14-seletor-editor')
+  console.log(`Image Selector: ${selector.nodes.length} nós, os da lista; bibliotecas iguais; ${asks.length} pedidos com as cores certas, lote repetido e latentes contados; no editor, 9 nós e 8 ligações`)
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das sete.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -386,7 +444,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -396,6 +454,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(selectRow, 'Remover')
+  await waitFor('aviso de remover', `!!${selectRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${selectRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, selectRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', SELECT)) && pip('freeze') === freezeBefore && !(await nodesOf(SELECT)).length && (await nodesOf(LOGIC)).length === logic.nodes.length, 'Remover a Image Selector mexeu em mais do que ela.')
 
   await press(logicRow, 'Remover')
   await waitFor('aviso de remover', `!!${logicRow}.querySelector('.ext-confirm')`, 5)

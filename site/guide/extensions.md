@@ -21,6 +21,7 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Inpaint Nodes** | Prepares the masked part before redoing it: grows the mask, fills or blurs under it, matches the colors |
 | **Image Saver** | Saves images with the generation settings inside, in the format Civitai reads |
 | **Logic** | Decisions inside a workflow: compares two values and picks one of two results |
+| **Image Selector** | Picks some of the images in a batch, by number, and passes only those on |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
 
