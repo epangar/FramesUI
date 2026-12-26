@@ -33,6 +33,9 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Krea 2 Style Transfer** | Makes a new Krea 2 image in the style of one or two photos, without training a LoRA. The model is downloaded apart |
 | **IC-Light Native** | Relights a cut-out subject with Stable Diffusion 1.5, from a text, a light map or another photo. The model is downloaded apart |
 | **Sigmoid Offset Scheduler** | One more way to spread the steps of an image, made for the Chroma model. It also joins the scheduler list of every KSampler |
+| **Cutoff** | Keeps each colour or detail on its own part of the prompt, for Stable Diffusion 1.5 and SDXL |
+| **Wan MoE Scheduler** | For Wan 2.2: finds the shift that makes the change from the high noise model to the low noise one fall on the step you choose |
+| **Krea 2 Conditioning Control** | Gives more weight to the parts of a Krea 2 prompt that carry the fine detail |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
 

@@ -50,6 +50,12 @@ const LIGHT = 'ComfyUI-IC-Light-Native'
 const lighter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LIGHT))
 const CURVE = 'ComfyUI_SigmoidOffsetScheduler'
 const curver = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CURVE))
+const CUTOFF = 'ComfyUI_Cutoff'
+const cutter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CUTOFF))
+const MOE = 'ComfyUI-WanMoEScheduler'
+const shifter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === MOE))
+const LAYERS = 'comfyui-krea2-conditioning'
+const layerer = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LAYERS))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -1048,7 +1054,139 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezoito.
+  // A Cutoff, num leitor de texto cuja primeira camada mistura as palavras (a prova-l deixa cada uma passar sozinha). O que sai tem de ser o
+  // pedido inteiro dentro da região e, fora dela, o pedido com a palavra trocada por "+", a marca que a extensão usa.
+  await openList()
+  const cutoffRow = `document.getElementById('ext-${CUTOFF}')`
+  blankModel(path.join(data, 'models', 'text_encoders', 'prova-mix.safetensors'), clipL, 21)
+  await press(cutoffRow, 'Instalar')
+  await waitFor('aviso', `!!${cutoffRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${cutoffRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, cutoffRow)
+  await js(`${cutoffRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-37-corte')
+  fail(JSON.stringify(await nodesOf(CUTOFF)) === JSON.stringify([...cutter.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da Cutoff não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(CUTOFF)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const said = (/** @type {string} */ text) => node('CLIPTextEncode', { clip: ['c', 0], text })
+    const region = (/** @type {string} */ region_text, /** @type {string} */ target_text) => node('BNK_CutoffSetRegions', { clip_regions: ['b', 0], region_text, target_text, weight: 1 })
+    const close = (/** @type {string} */ from, mask_token = '') => node('BNK_CutoffRegionsToConditioning', { clip_regions: [from, 0], mask_token, strict_mask: 1, start_from_masked: 1 })
+    const base = { c: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'stable_diffusion', device: 'cpu' }), b: node('BNK_CutoffBasePrompt', { clip: ['c', 0], text: 'a red cat, a blue dog' }) }
+    const got = await run({
+      ...base, inteiro: said('a red cat, a blue dog'), inteiro0: see('inteiro'), trocado: said('a + cat, a blue dog'), trocado0: see('trocado'), sem: close('b'), sem0: see('sem'),
+      r: region('a red cat', 'red'), corte: close('r'), corte0: see('corte'), r1: region('a red cat', 'green'), fora: close('r1'), fora0: see('fora'),
+    })
+    /** As linhas que a tela mostra: as seis primeiras palavras e as seis últimas, com doze números cada; a região vai até a quarta. @param {string} k */
+    const rows = k => (String(got.texts?.[`${k}0`]?.[0]).match(/\[[^[\]]*\.\d*[^[\]]*\]/g) ?? []).slice(0, 12).map(r => (r.match(/-?\d+\.\d*(?:e[+-]\d+)?/g) ?? []).map(Number))
+    const same = (/** @type {number[][]} */ a, /** @type {number[][]} */ b) => a.length > 0 && a.length === b.length && a.every((r, i) => r.length === b[i].length && r.every((v, j) => Math.abs(v - b[i][j]) <= 2e-4 * Math.max(1, Math.abs(v))))
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && ['inteiro', 'trocado', 'sem', 'corte', 'fora'].every(k => rows(k).length === 12 && rows(k).every(r => r.length === 12)), `A Cutoff não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(!same(rows('inteiro').slice(4), rows('trocado').slice(4)), 'O leitor em miniatura não mistura as palavras: a prova da Cutoff não prova nada.')
+    fail(same(rows('sem'), rows('inteiro')) && same(rows('fora'), rows('inteiro')), 'Sem região, ou com palavra que não está no pedido, a Cutoff não deu o mesmo que o motor.')
+    fail(same(rows('corte').slice(0, 4), rows('inteiro').slice(0, 4)) && same(rows('corte').slice(4), rows('trocado').slice(4)), 'A Cutoff não prendeu a cor na região dela.')
+    const empty = await run({ ...base, r: region('a red cat', ''), x: close('r'), x0: see('x') })
+    const token = await run({ ...base, r: region('a red cat', 'red'), x: close('r', 'x'), x0: see('x') })
+    fail(!empty.ok && !token.ok, 'O campo vazio ou o mask_token da Cutoff não param mais: a nota do cartão ficou velha.')
+    // No editor, uma das imagens do autor, com o fluxo dentro dela.
+    const png = readFileSync(path.join(data, 'custom_nodes', CUTOFF, 'examples', 'ComfyUI_00671_.png')).toString('base64')
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob('${png}'), c => c.charCodeAt(0))], 'corte.png', { type: 'image/png' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Cutoff no editor', `document.querySelectorAll('.react-flow__node-frames').length === 17 && /Cutoff/.test(document.querySelector('.flow').innerText)`, 20)
+    await sleep(800)
+    const has = await js('document.querySelectorAll(".react-flow__edge").length')
+    fail(has === 22, `O editor perdeu ligações do fluxo da Cutoff: ${has} de 22`)
+    await shot('packs-38-corte-editor')
+    console.log(`Cutoff: ${cutter.nodes.length} nós, os da lista; bibliotecas iguais; a cor fica na região dela, igual ao pedido montado à mão; sem região, igual ao motor; campo vazio e mask_token param, como o cartão diz; a imagem do autor abre com as ${has} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // A Wan MoE Scheduler: o shift que ela acha, posto no nó do motor, tem de dar os mesmos passos, com a troca de modelo no passo pedido.
+  await openList()
+  const moeRow = `document.getElementById('ext-${MOE}')`
+  await press(moeRow, 'Instalar')
+  await waitFor('aviso', `!!${moeRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${moeRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, moeRow)
+  await js(`${moeRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-39-troca')
+  fail(JSON.stringify(await nodesOf(MOE)) === JSON.stringify(shifter.nodes) && pip('freeze') === freezeBefore, `Os nós da Wan MoE Scheduler não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(MOE)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const flow = { u: node('UNETLoader', { unet_name: 'prova-krea.safetensors', weight_dtype: 'default' }), m: node('ModelSamplingSD3', { model: ['u', 0], shift: 5 }) }
+    const moe = (/** @type {Record<string, unknown>} */ more = {}) => node('WanMoEScheduler', { model: ['m', 0], scheduler: 'simple', steps_high: 4, steps_low: 6, boundary: 0.875, interval: 0.01, denoise: 1, ...more })
+    const got = await run({
+      ...flow, w: moe(), shift0: see('w'), todos0: see('w', 4), alto0: see('w', 5), baixo0: see('w', 6),
+      n: node('ModelSamplingSD3', { model: ['u', 0], shift: ['w', 0] }), s: node('BasicScheduler', { model: ['n', 0], scheduler: 'simple', steps: ['w', 1], denoise: 1 }), motor0: see('s'),
+      p: node('SplitSigmas', { sigmas: ['s', 0], step: ['w', 2] }), motorAlto0: see('p', 0), motorBaixo0: see('p', 1),
+      velho: node('BasicScheduler', { model: ['m', 0], scheduler: 'simple', steps: 10, denoise: 1 }), velho0: see('velho'),
+      d: node('UNETLoader', { unet_name: 'prova-sd15.safetensors', weight_dtype: 'default' }), z: moe({ model: ['d', 0] }), zero0: see('z', 4),
+    })
+    /** @param {string} k */
+    const nums = k => (String(got.texts?.[`${k}0`]?.[0]).match(/\d+\.\d*(?:e[+-]\d+)?/g) ?? []).map(Number)
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && nums('todos').length === 11 && nums('alto').length === 5 && nums('baixo').length === 7, `A Wan MoE Scheduler não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(['todos:motor', 'alto:motorAlto', 'baixo:motorBaixo'].every(p => JSON.stringify(nums(p.split(':')[0])) === JSON.stringify(nums(p.split(':')[1]))) && JSON.stringify(nums('todos')) !== JSON.stringify(nums('velho')), 'O shift da Wan MoE Scheduler não dá no motor os mesmos passos que ela.')
+    fail(nums('todos')[4] >= 0.875 && nums('todos')[4] < 0.88 && nums('todos')[5] < 0.875, `A troca de modelo não caiu no passo pedido: ${nums('todos')}`)
+    fail(nums('zero').length === 11 && nums('zero').every(v => v === 0), `Com o Stable Diffusion 1.5 os passos não são mais zero, e a nota do cartão ficou velha: ${nums('zero')}`)
+    const lost = await run({ ...flow, w: moe({ boundary: 0.999 }), x0: see('w') })
+    fail(!lost.ok && /Could not find shift/.test(String(lost.message)), `A fronteira sem resposta não para mais com o erro do cartão: ${JSON.stringify(lost).slice(0, 300)}`)
+    // No editor, o fluxo do autor de imagem para vídeo.
+    const file = readFileSync(path.join(data, 'custom_nodes', MOE, 'examples', 'ksampler_I2V.json')).toString('base64')
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob('${file}'), c => c.charCodeAt(0))], 'troca.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da Wan MoE Scheduler no editor', `/WanMoEScheduler/.test(document.querySelector('.flow').innerText)`, 20)
+    await sleep(800)
+    const has = await js('[document.querySelectorAll(".react-flow__node-frames").length, document.querySelectorAll(".react-flow__edge").length]')
+    fail(String(has) === '18,27', `O editor perdeu nós ou ligações do fluxo da Wan MoE Scheduler: ${has}, e são 18 e 27`)
+    await shot('packs-40-troca-editor')
+    console.log(`Wan MoE Scheduler: ${shifter.nodes.length} nó, o da lista; bibliotecas iguais; shift ${nums('shift')[0]}, com os mesmos passos no motor e a troca no passo pedido (${nums('todos')[4]}); os limites são os que o cartão diz; o fluxo do autor abre com os ${has[0]} nós e as ${has[1]} ligações`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // A Krea 2 Conditioning Control, no leitor em miniatura da Cutoff, como se o que ele escreve fossem 4 camadas: cada uma tem de sair
+  // multiplicada pelo peso dela, e nada mais.
+  await openList()
+  const layerRow = `document.getElementById('ext-${LAYERS}')`
+  await press(layerRow, 'Instalar')
+  await waitFor('aviso', `!!${layerRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${layerRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, layerRow)
+  await js(`${layerRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-41-camadas')
+  fail(JSON.stringify(await nodesOf(LAYERS)) === JSON.stringify(layerer.nodes) && pip('freeze') === freezeBefore, `Os nós da Krea 2 Conditioning Control não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(LAYERS)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const tuned = (preset = 'custom', per_layer_weights = '2, 1, 1, 3', renormalize = false, multiplier = 1) => node('ConditioningKrea2Rebalance', { conditioning: ['e', 0], preset, per_layer_weights, multiplier, renormalize })
+    const got = await run({
+      c: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('CLIPTextEncode', { clip: ['c', 0], text: 'a red cat, a blue dog' }),
+      e0: see('e'), w: tuned(), w0: see('w'), k: tuned('custom', '2, 1, 1, 3', true), k0: see('k'), s: tuned('uniform', '', true), s0: see('s'), m: tuned('uniform', '', true, 2), m0: see('m'),
+    })
+    /** Seis números do começo de cada palavra, da primeira camada, e seis do fim, da última. @param {string} k */
+    const rows = k => (String(got.texts?.[`${k}0`]?.[0]).match(/\[[^[\]]*\.\d*[^[\]]*\]/g) ?? []).slice(0, 12).map(r => (r.match(/-?\d+\.\d*(?:e[+-]\d+)?/g) ?? []).map(Number))
+    /** Cada número multiplicado pelo peso da camada dele. @param {string} k @param {number} first @param {number} last */
+    const times = (k, first, last) => rows(k).every((r, i) => r.length === 12 && r.every((v, j) => Math.abs(v - rows('e')[i][j] * (j < 6 ? first : last)) <= 1e-3 * Math.max(1, Math.abs(v))))
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && ['e', 'w', 'k', 's', 'm'].every(k => rows(k).length === 12), `A Krea 2 Conditioning Control não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(times('w', 2, 3) && times('s', 1, 1) && times('m', 2, 2), 'A Krea 2 Conditioning Control não deu a cada camada o peso pedido.')
+    const kept = rows('k')[1][0] / rows('w')[1][0]
+    fail(kept > 0.3 && kept < 0.9 && times('k', 2 * kept, 3 * kept), `O renormalize não mudou só a força do pedido: ${kept}`)
+    const bad = await run({ c: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('CLIPTextEncode', { clip: ['c', 0], text: 'x' }), w: tuned('custom', 'a, b'), w0: see('w') })
+    fail(!bad.ok, 'A Krea 2 Conditioning Control aceitou letras no lugar dos pesos.')
+    // No editor: o nó aberto com o preset e os pesos.
+    const small = { 1: node('CLIPLoader', { clip_name: 'prova-mix.safetensors', type: 'krea2', device: 'default' }), 2: node('CLIPTextEncode', { clip: ['1', 0], text: 'a red cat, a blue dog' }), 3: { ...tuned('detail', '', true), inputs: { ...tuned('detail', '1, 1', true).inputs, conditioning: ['2', 0] } } }
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(small))}], 'camadas.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o preset detail no editor', `document.querySelectorAll('.react-flow__node-frames').length === 3 && [...document.querySelectorAll('.react-flow__node-frames select')].some(s => s.value === 'detail')`, 20)
+    await sleep(800)
+    await shot('packs-42-camadas-editor')
+    console.log(`Krea 2 Conditioning Control: ${layerer.nodes.length} nó, o da lista; bibliotecas iguais; cada camada sai com o peso pedido; pesos iguais, igual ao motor; renormalize muda só a força (${kept.toFixed(2)}); letras no lugar dos pesos param`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das vinte e uma.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -1057,7 +1195,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}, ${cutoffRow}, ${moeRow}, ${layerRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -1067,6 +1205,24 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(layerRow, 'Remover')
+  await waitFor('aviso de remover', `!!${layerRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${layerRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, layerRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', LAYERS)) && pip('freeze') === freezeBefore && !(await nodesOf(LAYERS)).length && (await nodesOf(MOE)).length === shifter.nodes.length, 'Remover a Krea 2 Conditioning Control mexeu em mais do que ela.')
+
+  await press(moeRow, 'Remover')
+  await waitFor('aviso de remover', `!!${moeRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${moeRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, moeRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', MOE)) && pip('freeze') === freezeBefore && !(await nodesOf(MOE)).length && (await nodesOf(CUTOFF)).length === cutter.nodes.length, 'Remover a Wan MoE Scheduler mexeu em mais do que ela.')
+
+  await press(cutoffRow, 'Remover')
+  await waitFor('aviso de remover', `!!${cutoffRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${cutoffRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, cutoffRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', CUTOFF)) && pip('freeze') === freezeBefore && !(await nodesOf(CUTOFF)).length && (await nodesOf(CURVE)).length === curver.nodes.length, 'Remover a Cutoff mexeu em mais do que ela.')
 
   await press(curveRow, 'Remover')
   await waitFor('aviso de remover', `!!${curveRow}.querySelector('.ext-confirm')`, 5)

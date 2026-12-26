@@ -858,5 +858,65 @@
     "nodes": [
       "SigmoidOffsetScheduler"
     ]
+  },
+  {
+    "id": "ComfyUI_Cutoff",
+    "repo": "BlenderNeko/ComfyUI_Cutoff",
+    "commit": "6c1b1248cbd336000ab1faf779ca603abd560904",
+    "date": "2024-04-09",
+    "license": "GPL-3.0",
+    "title": "Cutoff",
+    "description": "Keeps each colour or detail on its own part of the prompt: in \"a red cat, a blue dog\", the red stays with the cat.",
+    "notes": [
+      "Made for Stable Diffusion 1.5 and SDXL. The author says it worked less well with SDXL.",
+      "Write the region and its words exactly as they are in the prompt: what is not found is ignored without a warning, and an empty field stops with an error.",
+      "With Stable Diffusion 1.5, leave mask_token empty: with anything in it, it stops with an error."
+    ],
+    "bytes": 6558626,
+    "digest": "sha256:1b16ba9373a5fee39b3f9fd381f1cd3f6774cc5156e76b251f9d7d60be283b3f",
+    "nodes": [
+      "BNK_CutoffBasePrompt",
+      "BNK_CutoffRegionsToConditioning",
+      "BNK_CutoffRegionsToConditioning_ADV",
+      "BNK_CutoffSetRegions"
+    ]
+  },
+  {
+    "id": "ComfyUI-WanMoEScheduler",
+    "repo": "cmeka/ComfyUI-WanMoEScheduler",
+    "commit": "a2d601ad360cd6c0fdfd7cbd118d4bfa9d40ed0a",
+    "date": "2025-11-04",
+    "license": "MIT",
+    "title": "Wan MoE Scheduler",
+    "description": "For Wan 2.2: finds the shift that makes the change from the high noise model to the low noise one fall on the step you choose.",
+    "notes": [
+      "Connect its shift to both ModelSamplingSD3 nodes, or its sigmas to the samplers. The boundary is 0.875 for text to video and 0.9 for image to video.",
+      "Only for models that work with shift, such as Wan. With Stable Diffusion 1.5 or SDXL, every step comes out as zero, without a warning.",
+      "Some combinations have no answer, such as a boundary close to 1: it stops with the error \"Could not find shift\"."
+    ],
+    "bytes": 384270,
+    "digest": "sha256:e9db67ae09cf42264d21a9420523279a62bfc56e417178511784d17d2662ceeb",
+    "nodes": [
+      "WanMoEScheduler"
+    ]
+  },
+  {
+    "id": "comfyui-krea2-conditioning",
+    "repo": "huwhitememes/comfyui-krea2-conditioning",
+    "commit": "729cda4fade982988a375b01928f515458407a5c",
+    "date": "2026-06-26",
+    "license": "Apache-2.0",
+    "title": "Krea 2 Conditioning Control",
+    "description": "Krea 2 reads the prompt in 12 layers: this node gives more weight to the ones with the fine detail, or to the ones you choose.",
+    "notes": [
+      "Only for Krea 2. With other models it changes nothing, or changes the image in ways it was not made for, without a warning.",
+      "Keep renormalize on and multiplier near 1: the author saw flaws in the skin and faces changing when the whole prompt gets much stronger.",
+      "The weights you type count only with the preset on custom. Krea 2 needs 12 of them, and another amount gives no warning."
+    ],
+    "bytes": 6633921,
+    "digest": "sha256:05e4cbf064942c65d2d77aef2228911355feb43aeb7c0ec338efb276bbbe8775",
+    "nodes": [
+      "ConditioningKrea2Rebalance"
+    ]
   }
 ]
