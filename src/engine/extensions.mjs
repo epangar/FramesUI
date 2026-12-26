@@ -235,6 +235,16 @@ async function pythonTools(home, log) {
   }
 }
 
+/** O pacote de uma versão exata. O tar do Linux não abre zip. @param {Pick<Extension, 'repo' | 'commit'>} ext */
+export const packUrl = (ext, platform = process.platform) => new URL(`https://${HOST}/${ext.repo}/${platform === 'win32' ? 'zip' : 'tar.gz'}/${ext.commit}`)
+
+/**
+ * Abre o pacote numa pasta. A ajuda para a interface web do motor (web/docs), que o app não mostra, fica de fora: na Prompt Control ela
+ * tem links simbólicos, que o Windows não cria sem permissão e packDigest recusa.
+ * @param {string} file @param {string} dir @param {(line: string) => void} log
+ */
+export const openPack = (file, dir, log) => run(tar(), ['-xf', file, '-C', dir, '--exclude', '*/web/docs/*'], { log, env: process.env })
+
 /**
  * Instala uma extensão da lista: baixa a versão revisada, confere a impressão digital, instala as bibliotecas com o
  * PyTorch travado e, se algo falhar, desfaz tudo (pasta e bibliotecas). A primeira instalação guarda a foto original.
@@ -250,7 +260,7 @@ export async function installExtension(home, id, { log, step, hosts = [HOST], fe
   if (!existsSync(base)) saveBase(home, before) // o motor como era antes de qualquer extensão
 
   step(tr('Downloading'))
-  const url = new URL(`https://${HOST}/${ext.repo}/zip/${ext.commit}`)
+  const url = packUrl(ext)
   if (!hosts.includes(url.hostname)) throw new Error(tr('Extensions are only downloaded from GitHub.'))
   const zip = path.join(work, `${ext.id}.zip`)
   const unpack = path.join(work, `${ext.id}.tmp`)
@@ -264,7 +274,7 @@ export async function installExtension(home, id, { log, step, hosts = [HOST], fe
     await pipeline(Readable.fromWeb(/** @type {any} */ (res.body)), createWriteStream(zip))
 
     step(tr('Checking the code'))
-    await run(tar(), ['-xf', zip, '-C', unpack], { log, env: process.env })
+    await openPack(zip, unpack, log)
     const [inner] = readdirSync(unpack)
     const src = path.join(unpack, inner ?? '')
     if (!inner || packDigest(src) !== ext.digest) throw new Error(tr('The downloaded code is not the version FramesUI reviewed. Nothing was installed.'))

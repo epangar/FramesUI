@@ -24,6 +24,7 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Image Selector** | Picks some of the images in a batch, by number, and passes only those on |
 | **ComfyMath** | Math inside a workflow: numbers, comparisons, vectors, and the SDXL size closest to an image |
 | **InpaintEasy** | Cuts out the masked part of an image, resizes image and mask together, and puts it back |
+| **Prompt Control** | Changes the prompt and the LoRAs while the image is made, from the text itself, and gives each part of the image its own prompt |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
 
