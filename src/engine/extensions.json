@@ -794,5 +794,29 @@
       "AdaptiveProjectedGuidance",
       "PerpNegAdaptiveGuidanceGuider"
     ]
+  },
+  {
+    "id": "ComfyUI-Krea2-StyleTransfer",
+    "repo": "jieg9341-lab/ComfyUI-Krea2-StyleTransfer",
+    "commit": "b30d495ab7e5626a2effc72a071430297643b718",
+    "date": "2026-07-21",
+    "license": "MIT",
+    "title": "Krea 2 Style Transfer",
+    "description": "Makes a new Krea 2 image in the style of a photo you choose, or of two, without training a LoRA.",
+    "notes": [
+      "It needs the Krea 2 model, which is not included. In Models, use \"Add a model by link\". Krea 2 has its own licence: read it before commercial use.",
+      "One photo makes each image take about four times as long; two photos, about seven.",
+      "In recommended mode the fine settings are shown but ignored. To use them, set mode to custom.",
+      "Connect the same empty latent to the photo node and to the KSampler: with different sizes, it stops with an error."
+    ],
+    "bytes": 14228975,
+    "digest": "sha256:a83dd40bbae52ab292072a136fc6014ec6a9113246cca5f28f409214fb82f742",
+    "nodes": [
+      "Krea2SizePreset",
+      "Krea2StyleReference",
+      "Krea2StyleTransfer",
+      "Krea2TwoStyleReferences",
+      "Krea2TwoStyleTransfer"
+    ]
   }
 ]
