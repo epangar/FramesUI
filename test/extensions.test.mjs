@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { baseFor, EXTENSIONS, extensionArgs, extensionsFor, librariesStale, removeExtension, restoreLibraries, packDigest, protectedPins, requirementsOf, startWithExtensions } from '../src/engine/extensions.mjs'
+import { baseFor, EXTENSIONS, extensionArgs, extensionsFor, librariesStale, openPack, packUrl, removeExtension, restoreLibraries, packDigest, protectedPins, requirementsOf, startWithExtensions } from '../src/engine/extensions.mjs'
+import { tar } from '../src/engine/install.mjs'
 
 // Estes casos usam as pastas do ComfyUI (engine, extensions). Sem a chave, o motor viria do disco de quem roda (fase 5);
 // os do Frames Engine e a escolha automática estão em engines.test.mjs.
@@ -280,5 +282,23 @@ test('a volta das bibliotecas cai no meio e o motor volta à versão anterior: a
     assert.equal(readFileSync(path.join(work, 'base.txt'), 'utf8'), 'torch==2.8\n', 'a foto limpa tirada antes, não a com a extensão')
   } finally {
     rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('pacote: no Linux vem em tar.gz, que o tar de lá abre, e a ajuda da interface web do motor fica de fora', async () => {
+  const ext = { repo: 'a/b', commit: 'c1' }
+  assert.equal(String(packUrl(ext, 'win32')), 'https://codeload.github.com/a/b/zip/c1')
+  assert.equal(String(packUrl(ext, 'linux')), 'https://codeload.github.com/a/b/tar.gz/c1')
+  const from = folder({ 'b-c1/__init__.py': 'x = 1', 'b-c1/web/a.js': '1', 'b-c1/web/docs/No.md': 'ajuda' })
+  const to = folder({})
+  try {
+    const file = path.join(to, 'pacote')
+    execFileSync(tar(), ['-cf', file, ...(process.platform === 'win32' ? ['--format', 'zip'] : ['-z']), '-C', from, 'b-c1'])
+    await openPack(file, to, () => {})
+    assert.ok(existsSync(path.join(to, 'b-c1', '__init__.py')) && existsSync(path.join(to, 'b-c1', 'web', 'a.js')))
+    assert.ok(!existsSync(path.join(to, 'b-c1', 'web', 'docs', 'No.md')))
+  } finally {
+    rmSync(from, { recursive: true, force: true })
+    rmSync(to, { recursive: true, force: true })
   }
 })
