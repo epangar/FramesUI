@@ -28,6 +28,8 @@ const LOGIC = 'ComfyUI-Logic'
 const logic = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LOGIC))
 const SELECT = 'ComfyUI-Image-Selector'
 const selector = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === SELECT))
+const MATH = 'ComfyMath'
+const maths = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === MATH))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -434,8 +436,52 @@ try {
   await shot('packs-14-seletor-editor')
   console.log(`Image Selector: ${selector.nodes.length} nós, os da lista; bibliotecas iguais; ${asks.length} pedidos com as cores certas, lote repetido e latentes contados; no editor, 9 nós e 8 ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+  await openList()
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das sete.
+  // A ComfyMath: contas de cada família contra o valor certo, e as duas notas do cartão contra o que os nós fazem.
+  const mathRow = `document.getElementById('ext-${MATH}')`
+  await press(mathRow, 'Instalar')
+  await waitFor('aviso', `!!${mathRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${mathRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, mathRow)
+  await js(`${mathRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-15-contas')
+  fail(JSON.stringify(await nodesOf(MATH)) === JSON.stringify([...maths.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da ComfyMath não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(MATH)}`)
+  const cm = (/** @type {string} */ type, inputs = {}) => ({ class_type: `CM_${type}`, inputs })
+  const blank = (/** @type {number | [string, number]} */ width, height = 64) => ({ class_type: 'EmptyImage', inputs: { width, height, batch_size: 1, color: 255 } })
+  const sums = {
+    a: cm('IntBinaryOperation', { op: 'Mul', a: -7, b: 6 }), b: cm('FloatBinaryOperation', { op: 'Div', a: 10, b: 4 }), c: cm('FloatUnaryOperation', { op: 'Sqrt', a: 2.25 }), d: cm('FloatToInt', { a: 2.9 }),
+    e: cm('FloatBinaryCondition', { op: 'Gt', a: 2, b: 1 }), f: cm('BoolToInt', { a: ['e', 0] }), g: cm('IntToNumber', { a: 3 }), h: cm('NumberBinaryOperation', { op: 'Add', a: ['g', 0], b: ['g', 0] }), i: cm('NumberToInt', { a: ['h', 0] }),
+    j: cm('ComposeVec3', { x: 1, y: 2, z: 2 }), k: cm('Vec3ToScalarUnaryOperation', { op: 'Norm', a: ['j', 0] }), l: cm('SDXLResolution', { resolution: '1216x832' }),
+    p: blank(1920, 1072), m: cm('NearestSDXLResolution', { image: ['p', 0] }), n: cm('NearestSDXLExtendedResolution', { image: ['p', 0] }),
+  }
+  /** Nó, saída e o valor certo. @type {[string, number, string][]} */
+  const answers = [['a', 0, '-42'], ['b', 0, '2.5'], ['c', 0, '1.5'], ['d', 0, '2'], ['f', 0, '1'], ['i', 0, '6'], ['k', 0, '3.0'], ['l', 0, '1216'], ['l', 1, '832'], ['m', 0, '1344'], ['m', 1, '768'], ['n', 0, '1024'], ['n', 1, '960']]
+  const math = await run({ ...sums, ...Object.fromEntries(answers.map(([id, n]) => [`${id}${n}`, see(id, n)])) })
+  const wrong = answers.filter(([id, n, want]) => math.texts?.[`${id}${n}`]?.[0] !== want)
+  fail(math.ok && !Object.keys(math.nodeErrors ?? {}).length && !wrong.length, `Contas erradas: ${JSON.stringify(wrong)} em ${JSON.stringify(math).slice(0, 900)}`)
+  const loose = await run({ 1: cm('IntUnaryCondition', { op: 'IsEven', a: 4 }), 2: cm('BoolToInt', { a: ['1', 0] }), 3: see('2') })
+  fail(!loose.ok || !!Object.keys(loose.nodeErrors ?? {}).length, 'A nota sobre BOOL e BOOLEAN não vale mais: a ligação passou.')
+
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
+  await waitFor('editor', '!!document.querySelector(".flow")', 60)
+  const counted = {
+    1: cm('IntBinaryOperation', { op: 'Mul', a: 64, b: 3 }), 2: blank(['1', 0]), 3: show('2'), 4: cm('NearestSDXLResolution', { image: ['2', 0] }), 5: see('4'),
+    6: cm('ComposeVec2', { x: 3, y: 4 }), 7: cm('Vec2ToScalarUnaryOperation', { op: 'Norm', a: ['6', 0] }), 8: see('7'), 9: cm('Vec2ScalarOperation', { op: 'Mul', a: ['6', 0], b: -2.5 }), 10: cm('BreakoutVec2', { a: ['9', 0] }), 11: see('10'),
+  }
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(counted))}], 'contas.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+  await waitFor('nós da ComfyMath no editor', 'document.querySelectorAll(".react-flow__node").length === 11', 20)
+  await sleep(800)
+  fail(!(await js('!!document.querySelector(".flow-need")')) && (await js('document.querySelectorAll(".react-flow__edge").length')) === 9, `O editor perdeu ligações da ComfyMath: ${await js('document.querySelectorAll(".react-flow__edge").length')} de 9`)
+  await js(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`)
+  await waitFor('as contas nos nós', `(t => ['1536', '5.0', '-7.5'].every(v => t.includes(v)))([...document.querySelectorAll('.fnode-text')].map(p => p.innerText.trim()))`, 60)
+  await sleep(600)
+  await shot('packs-16-contas-editor')
+  console.log(`ComfyMath: ${maths.nodes.length} nós, os da lista; bibliotecas iguais; ${answers.length} valores certos; as duas notas valem; no editor, 11 nós e 9 ligações`)
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das oito.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -444,7 +490,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -454,6 +500,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(mathRow, 'Remover')
+  await waitFor('aviso de remover', `!!${mathRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${mathRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, mathRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', MATH)) && pip('freeze') === freezeBefore && !(await nodesOf(MATH)).length && (await nodesOf(SELECT)).length === selector.nodes.length, 'Remover a ComfyMath mexeu em mais do que ela.')
 
   await press(selectRow, 'Remover')
   await waitFor('aviso de remover', `!!${selectRow}.querySelector('.ext-confirm')`, 5)
