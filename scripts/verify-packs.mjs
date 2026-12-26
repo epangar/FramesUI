@@ -30,6 +30,8 @@ const SELECT = 'ComfyUI-Image-Selector'
 const selector = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === SELECT))
 const MATH = 'ComfyMath'
 const maths = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === MATH))
+const EASY = 'ComfyUI-InpaintEasy'
+const easy = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === EASY))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -480,8 +482,63 @@ try {
   await shot('packs-16-contas-editor')
   console.log(`ComfyMath: ${maths.nodes.length} nós, os da lista; bibliotecas iguais; ${answers.length} valores certos; as duas notas valem; no editor, 11 nós e 9 ligações`)
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+  await openList()
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das oito.
+  // A InpaintEasy: o recorte em volta da máscara, invertido e colado de volta, lido pixel a pixel nas bordas; e a máscara que
+  // acompanha a imagem ao mudar de tamanho. O Inpaint Model pede um modelo e só é conferido na lista.
+  const easyRow = `document.getElementById('ext-${EASY}')`
+  await press(easyRow, 'Instalar')
+  await waitFor('aviso', `!!${easyRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${easyRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, easyRow)
+  await js(`${easyRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-17-recorte')
+  fail(JSON.stringify(await nodesOf(EASY)) === JSON.stringify([...easy.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da InpaintEasy não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(EASY)}`)
+  const solid = (/** @type {number} */ value, /** @type {number} */ width, /** @type {number} */ height) => ({ class_type: 'SolidMask', inputs: { value, width, height } })
+  // Imagem azul de 320x200, máscara de 32x32 em (200, 80); com 16 de folga, o recorte é 64x64 em (183, 63).
+  const mended = {
+    1: blank(320, 200), 2: solid(0, 320, 200), 3: solid(1, 32, 32), 4: { class_type: 'MaskComposite', inputs: { destination: ['2', 0], source: ['3', 0], x: 200, y: 80, operation: 'add' } },
+    5: { class_type: 'CropByMask', inputs: { image: ['1', 0], mask: ['4', 0], padding: 16 } }, 6: { class_type: 'ImageInvert', inputs: { image: ['5', 0] } },
+    7: { class_type: 'ImageCropMerge', inputs: { cropped_image: ['6', 0], original_image: ['1', 0], crop_x: ['5', 2], crop_y: ['5', 3], cropped_original_width: ['5', 4], cropped_original_height: ['5', 5], resize_method: 'nearest-exact' } }, 8: show('7'),
+  }
+  const mend = await run({
+    ...mended, x: see('5', 2), y: see('5', 3), w: see('5', 4), h: see('5', 5),
+    r: { class_type: 'ImageAndMaskResizeNode', inputs: { image: ['8i', 0], mask: ['4', 0], width: 128, height: 128, resize_method: 'nearest-exact', crop: 'center', mask_blur_radius: 0 } },
+    '8i': { class_type: 'MaskToImage', inputs: { mask: ['4', 0] } }, ri: show('r'), rm: { class_type: 'MaskToImage', inputs: { mask: ['r', 1] } }, rv: show('rm'),
+  })
+  const box = ['x', 'y', 'w', 'h'].map(id => mend.texts?.[id]?.[0]).join(' ')
+  fail(mend.ok && !Object.keys(mend.nodeErrors ?? {}).length && box === '183 63 64 64', `A InpaintEasy recortou "${box}": ${JSON.stringify(mend).slice(0, 700)}`)
+  /** As cores de um resultado nestes pontos, e o tamanho dele. @param {string} node @param {[number, number][]} points */
+  const pixels = (node, points) => js(`new Promise((ok, no) => {
+    const i = new Image(); i.crossOrigin = 'anonymous'; i.onerror = () => no(new Error('imagem'))
+    i.onload = () => { const e = document.createElement('canvas'); e.width = i.width; e.height = i.height; const c = e.getContext('2d'); c.drawImage(i, 0, 0)
+      ok([i.width + 'x' + i.height, ...${JSON.stringify(points)}.map(([x, y]) => [...c.getImageData(x, y, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join(''))].join(' ')) }
+    i.src = ${JSON.stringify(mend.results.find((/** @type {any} */ x) => x.node === node)?.src ?? '')}
+  })`)
+  const seam = await pixels('8', [[182, 95], [183, 95], [246, 95], [247, 95], [215, 62], [215, 63], [215, 126], [215, 127]])
+  fail(seam === '320x200 0000ff ffff00 ffff00 0000ff 0000ff ffff00 ffff00 0000ff', `As bordas do recorte colado: ${seam}`)
+  // 320x200 vira 204x128 e perde 38 de cada lado: a máscara vai para (90, 51), com 20 de lado.
+  const inside = [[94, 55], [106, 67], [84, 60], [116, 60], [100, 46], [100, 76]]
+  const small = [await pixels('ri', /** @type {[number, number][]} */ (inside)), await pixels('rv', /** @type {[number, number][]} */ (inside))]
+  fail(small.every(s => s === '128x128 ffffff ffffff 000000 000000 000000 000000'), `Imagem e máscara não andaram juntas: ${small.join(' | ')}`)
+  const many = await run({ 1: blank(64), 2: { class_type: 'EmptyImage', inputs: { width: 64, height: 64, batch_size: 2, color: 0xffffff } }, 3: { class_type: 'ImageToMask', inputs: { image: ['2', 0], channel: 'red' } }, 4: { class_type: 'CropByMask', inputs: { image: ['1', 0], mask: ['3', 0], padding: 0 } }, 5: show('4') })
+  fail(!many.ok || !!Object.keys(many.nodeErrors ?? {}).length, 'A nota sobre o lote de máscaras não vale mais: rodou.')
+
+  await js('document.querySelectorAll(".top .tabs button")[2].click()')
+  await waitFor('editor', '!!document.querySelector(".flow")', 60)
+  await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(mended))}], 'recorte.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+  await waitFor('nós da InpaintEasy no editor', 'document.querySelectorAll(".react-flow__node").length === 8', 20)
+  await sleep(800)
+  fail(!(await js('!!document.querySelector(".flow-need")')) && (await js('document.querySelectorAll(".react-flow__edge").length')) === 12, `O editor perdeu ligações da InpaintEasy: ${await js('document.querySelectorAll(".react-flow__edge").length')} de 12`)
+  await js(`document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`)
+  await waitFor('o resultado no nó', `document.querySelectorAll('.react-flow__node img').length >= 1`, 60)
+  await sleep(600)
+  await shot('packs-18-recorte-editor')
+  console.log(`InpaintEasy: ${easy.nodes.length} nós, os da lista; bibliotecas iguais; recorte em ${box} colado nas bordas certas; imagem e máscara juntas no tamanho novo; lote de máscaras recusado; no editor, 8 nós e 12 ligações`)
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das nove.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -490,7 +547,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -500,6 +557,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(easyRow, 'Remover')
+  await waitFor('aviso de remover', `!!${easyRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${easyRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, easyRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', EASY)) && pip('freeze') === freezeBefore && !(await nodesOf(EASY)).length && (await nodesOf(MATH)).length === maths.nodes.length, 'Remover a InpaintEasy mexeu em mais do que ela.')
 
   await press(mathRow, 'Remover')
   await waitFor('aviso de remover', `!!${mathRow}.querySelector('.ext-confirm')`, 5)

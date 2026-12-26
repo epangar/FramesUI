@@ -634,5 +634,26 @@
       "CM_Vec4UnaryCondition",
       "CM_Vec4UnaryOperation"
     ]
+  },
+  {
+    "id": "ComfyUI-InpaintEasy",
+    "repo": "CY-CHENYUE/ComfyUI-InpaintEasy",
+    "commit": "d631a03dea2397db27042f5e9ec34fce34b2cfb6",
+    "date": "2025-01-25",
+    "license": "MIT",
+    "title": "InpaintEasy",
+    "description": "Cuts out the masked part of an image, resizes image and mask together, and puts the redone part back.",
+    "notes": [
+      "Image Crop Merge pastes the whole crop back, not only the masked part, so what is around the mask can change too.",
+      "Crop By Mask takes one mask at a time: a batch of masks stops with an error."
+    ],
+    "bytes": 2456710,
+    "digest": "sha256:c202d6b8029d046033c8df408154598648fd280291654c2e77a1bb51bafe0b5d",
+    "nodes": [
+      "CropByMask",
+      "ImageAndMaskResizeNode",
+      "ImageCropMerge",
+      "InpaintEasyModel"
+    ]
   }
 ]
