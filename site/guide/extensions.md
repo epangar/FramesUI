@@ -31,6 +31,7 @@ Extensions are packs of nodes made by the community. You only need one when a wo
 | **Advanced Redux Control** | Sets how much a reference photo counts in FLUX.1, so the prompt is followed too. The models are downloaded apart |
 | **Adaptive Guidance** | Makes images faster by turning CFG off once it hardly changes the image any more. For models that use a negative prompt, such as SDXL |
 | **Krea 2 Style Transfer** | Makes a new Krea 2 image in the style of one or two photos, without training a LoRA. The model is downloaded apart |
+| **IC-Light Native** | Relights a cut-out subject with Stable Diffusion 1.5, from a text, a light map or another photo. The model is downloaded apart |
 
 Click **Install**. The engine restarts, and the new nodes appear in the editor. **Turn off** keeps the files without loading them, and **Remove** puts the engine's libraries back to how they were.
 

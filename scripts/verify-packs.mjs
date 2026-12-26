@@ -46,6 +46,8 @@ const GUIDE = 'ComfyUI-Adaptive-Guidance'
 const guide = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === GUIDE))
 const STYLE = 'ComfyUI-Krea2-StyleTransfer'
 const styler = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === STYLE))
+const LIGHT = 'ComfyUI-IC-Light-Native'
+const lighter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LIGHT))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -938,7 +940,71 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezesseis.
+  // A IC-Light Native: o menor SD 1.5 que o motor reconhece (um nível, pesos sorteados) e os modelos dela em miniatura, com 8 e 12 canais de
+  // entrada. Com o modelo dela em zero, tem de sair o mesmo que o motor: alargar a entrada não pode mudar nada sozinho.
+  await openList()
+  const lightRow = `document.getElementById('ext-${LIGHT}')`
+  const res = (/** @type {string} */ k, /** @type {number} */ from) => [...pair(`${k}.in_layers.0`, from), ...pair(`${k}.in_layers.2`, 320, from, 3, 3), ...pair(`${k}.emb_layers.1`, 320, 1280), ...pair(`${k}.out_layers.0`, 320), ...pair(`${k}.out_layers.3`, 320, 320, 3, 3), ...(from === 320 ? [] : pair(`${k}.skip_connection`, 320, from, 1, 1))]
+  const look = (/** @type {string} */ k, inner = true) => {
+    const b = `${k}.transformer_blocks.0`
+    const attn = (/** @type {string} */ n, /** @type {number} */ from) => /** @type {[string, ...number[]][]} */ ([[`${b}.${n}.to_q.weight`, 320, 320], [`${b}.${n}.to_k.weight`, 320, from], [`${b}.${n}.to_v.weight`, 320, from], ...pair(`${b}.${n}.to_out.0`, 320, 320)])
+    return [...pair(`${k}.norm`, 320), ...pair(`${k}.proj_in`, 320, 320, 1, 1), ...(inner ? [...attn('attn1', 320), ...attn('attn2', 768), ...pair(`${b}.ff.net.0.proj`, 2560, 320), ...pair(`${b}.ff.net.2`, 320, 1280), ...[1, 2, 3].flatMap(n => pair(`${b}.norm${n}`, 320))] : []), ...pair(`${k}.proj_out`, 320, 320, 1, 1)]
+  }
+  const sd15 = (/** @type {number} */ channels) => [
+    ...pair('time_embed.0', 1280, 320), ...pair('time_embed.2', 1280, 1280), ...pair('input_blocks.0.0', 320, channels, 3, 3), ...res('input_blocks.1.0', 320), ...look('input_blocks.1.1'),
+    ...res('middle_block.0', 320), ...look('middle_block.1', false), ...res('middle_block.2', 320), ...[0, 1].flatMap(n => [...res(`output_blocks.${n}.0`, 640), ...look(`output_blocks.${n}.1`)]), ...pair('out.0', 320), ...pair('out.2', 4, 320, 3, 3),
+  ]
+  for (const [name, channels, dice] of /** @type {[string, number, number][]} */ ([['sd15', 4, Infinity], ['fc', 8, Infinity], ['fbc', 12, Infinity], ['fc-zero', 8, 0]])) blankModel(path.join(data, 'models', 'diffusion_models', `prova-${name}.safetensors`), sd15(channels), dice)
+  await press(lightRow, 'Instalar')
+  await waitFor('aviso', `!!${lightRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${lightRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, lightRow)
+  await js(`${lightRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-33-luz')
+  fail(JSON.stringify(await nodesOf(LIGHT)) === JSON.stringify([...lighter.nodes].sort()) && pip('freeze') === freezeBefore, `Os nós da IC-Light Native não são os da lista, ou as bibliotecas mudaram: ${await nodesOf(LIGHT)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const loaded = (/** @type {string} */ name) => node('UNETLoader', { unet_name: `prova-${name}.safetensors`, weight_dtype: 'default' })
+    const lit = (/** @type {string} */ ic_model, /** @type {string} */ c_concat) => node('ICLightAppply', { model: ['u', 0], ic_model: [ic_model, 0], c_concat: [c_concat, 0] })
+    /** @type {Record<string, Record<string, unknown>>} */
+    const tries = { zerada: lit('mz', 'p1'), foto1: lit('m1', 'p1'), foto2: lit('m1', 'p2'), fundo: lit('m2', 'both') }
+    const base = {
+      u: loaded('sd15'), c: node('CLIPLoader', { clip_name: 'prova-l.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('CLIPTextEncode', { clip: ['c', 0], text: 'x' }),
+      z: node('EmptyLatentImage', { width: 128, height: 128, batch_size: 1 }), p1: sampled('u', 1), p2: sampled('u', 2),
+    }
+    const models = { m1: loaded('fc'), m2: loaded('fbc'), mz: loaded('fc-zero'), both: node('LatentBatch', { samples1: ['p1', 0], samples2: ['p2', 0] }) }
+    const got = await run({
+      ...base, ...models, motor: sampled('u', 5), motor0: see('motor'), ...Object.fromEntries(Object.entries(tries).flatMap(([k, n]) => [[k, n], [`${k}1`, sampled(k, 5)], [`${k}0`, see(`${k}1`)]])),
+      i: node('EmptyImage', { width: 16, height: 16, batch_size: 1, color: 0xffffff }), a: node('SolidMask', { value: 0, width: 16, height: 16 }), a1: node('SolidMask', { value: 1, width: 16, height: 16 }), i0: see('i'),
+      g: node('ICLightApplyMaskGrey', { image: ['i', 0], alpha: ['a', 0] }), cinza0: see('g'), g1: node('ICLightApplyMaskGrey', { image: ['i', 0], alpha: ['a1', 0] }), branca0: see('g1'),
+    })
+    const of = (/** @type {string} */ k, from = got) => String(from.texts?.[`${k}0`]?.[0])
+    const all = ['motor', ...Object.keys(tries)]
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && all.every(k => of(k).includes('tensor(') && !of(k).includes('nan')), `A IC-Light Native não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(of('zerada') === of('motor'), 'Com o modelo dela em zero, a IC-Light Native não deu o mesmo que o motor.')
+    fail(new Set(all.map(k => of(k))).size === all.length - 1, 'A foto ou o fundo da IC-Light Native não mudou nada.')
+    fail(of('branca') === of('i') && /0\.5000/.test(of('cinza')) && !/1\./.test(of('cinza')), `O cinza da IC-Light Native saiu errado: ${of('cinza').slice(0, 200)}`)
+    // Ela alarga a entrada do modelo já carregado: sem o nó, ele tem de voltar a dar o resultado do motor.
+    const after = await run({ ...base, motor: sampled('u', 6), motor0: see('motor') })
+    const again = await run({ ...base, motor: sampled('u', 5), motor0: see('motor') })
+    fail(of('motor', after) !== of('motor') && of('motor', again) === of('motor'), 'Depois da IC-Light Native, o modelo sem o nó não voltou ao resultado do motor.')
+    const wrong = await run({ ...base, ...models, x: lit('m1', 'both'), x1: sampled('x', 5), x0: see('x1') })
+    fail(!wrong.ok && /channels/.test(JSON.stringify(wrong)), 'Duas fotos no modelo de uma não pararam com o motivo: a nota do cartão ficou velha.')
+    // No editor, o exemplo do autor: abre inteiro, com o aviso dos nós que não são dela.
+    const example = JSON.parse(readFileSync(path.join(data, 'custom_nodes', LIGHT, 'examples', 'fg.json'), 'utf8'))
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(example))}], 'luz.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o fluxo da IC-Light Native no editor', `document.querySelectorAll('.react-flow__node-frames').length === ${example.nodes.length} && [...document.querySelectorAll('.react-flow__node-frames')].some(n => /ICLightAppply/.test(n.innerText))`, 20)
+    await sleep(800)
+    fail(await js('/easy imageRemBg/.test(document.body.innerText)'), 'O editor não disse quais nós faltam no exemplo da IC-Light Native: a nota do cartão ficou velha.')
+    await shot('packs-34-luz-editor')
+    console.log(`IC-Light Native: ${lighter.nodes.length} nós, os da lista; bibliotecas iguais; foto e fundo mudam a imagem; modelo dela em zero e o modelo sem o nó, iguais ao motor; duas fotos no modelo de uma param com o motivo; o exemplo do autor abre com os ${example.nodes.length} nós e o aviso dos que faltam`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezessete.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -947,7 +1013,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -957,6 +1023,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(lightRow, 'Remover')
+  await waitFor('aviso de remover', `!!${lightRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${lightRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, lightRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', LIGHT)) && pip('freeze') === freezeBefore && !(await nodesOf(LIGHT)).length && (await nodesOf(STYLE)).length === styler.nodes.length, 'Remover a IC-Light Native mexeu em mais do que ela.')
 
   await press(styleRow, 'Remover')
   await waitFor('aviso de remover', `!!${styleRow}.querySelector('.ext-confirm')`, 5)
