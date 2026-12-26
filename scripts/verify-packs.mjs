@@ -48,6 +48,8 @@ const STYLE = 'ComfyUI-Krea2-StyleTransfer'
 const styler = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === STYLE))
 const LIGHT = 'ComfyUI-IC-Light-Native'
 const lighter = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === LIGHT))
+const CURVE = 'ComfyUI_SigmoidOffsetScheduler'
+const curver = /** @type {import('../src/engine/extensions.mjs').Extension} */ (EXTENSIONS.find(e => e.id === CURVE))
 const real = framesHome()
 const home = `${real}-packs`
 const from = enginePaths(real, 'frames')
@@ -1004,7 +1006,49 @@ try {
   }
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
 
-  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezessete.
+  // A Sigmoid Offset Scheduler: além do nó, ela põe uma opção na lista de todo KSampler. As duas têm de dar a mesma imagem.
+  await openList()
+  const curveRow = `document.getElementById('ext-${CURVE}')`
+  const listed = () => js(`window.api.catalog().then(c => JSON.stringify(c.KSampler).includes('sigmoid_offset'))`)
+  fail(!(await listed()), 'O sigmoid_offset já estava na lista do KSampler antes de instalar a extensão dele.')
+  await press(curveRow, 'Instalar')
+  await waitFor('aviso', `!!${curveRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${curveRow}.querySelector('.ext-confirm')`, 'Instalar mesmo assim')
+  await state('Ligada', 120, curveRow)
+  await js(`${curveRow}.scrollIntoView({ block: 'center' })`)
+  await sleep(500)
+  await shot('packs-35-curva')
+  fail(JSON.stringify(await nodesOf(CURVE)) === JSON.stringify(curver.nodes) && await listed() && pip('freeze') === freezeBefore, `Os nós da Sigmoid Offset Scheduler não são os da lista, ela não entrou na lista do KSampler, ou as bibliotecas mudaram: ${await nodesOf(CURVE)}`)
+  {
+    const node = (/** @type {string} */ class_type, /** @type {Record<string, unknown>} */ inputs) => ({ class_type, inputs })
+    const curve = (/** @type {number} */ steps, square_k = 1, base_c = 0.5) => node('SigmoidOffsetScheduler', { model: ['u', 0], steps, square_k, base_c, start_sigma: 1 })
+    const listing = (/** @type {string} */ scheduler) => ({ class_type: 'KSampler', inputs: { ...sampled('u', 5).inputs, steps: 4, scheduler } })
+    const byNode = (/** @type {string} */ sigmas) => node('SamplerCustom', { model: ['u', 0], add_noise: true, noise_seed: 5, cfg: 1, positive: ['e', 0], negative: ['e', 0], sampler: ['s', 0], sigmas: [sigmas, 0], latent_image: ['z', 0] })
+    const got = await run({
+      u: node('UNETLoader', { unet_name: 'prova-sd15.safetensors', weight_dtype: 'default' }), c: node('CLIPLoader', { clip_name: 'prova-l.safetensors', type: 'stable_diffusion', device: 'cpu' }), e: node('CLIPTextEncode', { clip: ['c', 0], text: 'x' }),
+      z: node('EmptyLatentImage', { width: 128, height: 128, batch_size: 1 }), s: node('KSamplerSelect', { sampler_name: 'euler' }),
+      k4: curve(4), k4late: curve(4, 1, 0.7), k20: curve(20), k20steep: curve(20, 10), knone: curve(20, 0), k20v: see('k20'), k20steepv: see('k20steep'), knonev: see('knone'),
+      a: listing('sigmoid_offset'), av: see('a'), b: byNode('k4'), bv: see('b'), l: byNode('k4late'), lv: see('l'), o: listing('simple'), ov: see('o'),
+    })
+    const of = (/** @type {string} */ k) => String(got.texts?.[`${k}v`]?.[0])
+    const count = (/** @type {string} */ k) => of(k).match(/\d+\.\d*(?:e[+-]\d+)?/g)?.length ?? 0
+    fail(got.ok && !Object.keys(got.nodeErrors ?? {}).length && ['a', 'b', 'l', 'o'].every(k => of(k).includes('tensor(') && !of(k).includes('nan')), `A Sigmoid Offset Scheduler não rodou: ${JSON.stringify(got).slice(0, 900)}`)
+    fail(of('a') === of('b'), 'O sigmoid_offset da lista do KSampler e o do nó deram imagens diferentes.')
+    fail(new Set(['a', 'l', 'o'].map(of)).size === 3, 'A curva da Sigmoid Offset Scheduler não mudou a imagem.')
+    fail(count('k20') === 21 && count('k20steep') < 21 && count('knone') === 1, `Os passos da Sigmoid Offset Scheduler não são os que o cartão diz: ${[count('k20'), count('k20steep'), count('knone')]}`)
+    // No editor: a opção aparece escolhida no KSampler comum.
+    const small = { 1: node('UNETLoader', { unet_name: 'prova-sd15.safetensors', weight_dtype: 'default' }), 2: { class_type: 'KSampler', inputs: { model: ['1', 0], seed: 5, steps: 4, cfg: 1, sampler_name: 'euler', scheduler: 'sigmoid_offset', denoise: 1 } }, 3: node('SigmoidOffsetScheduler', { model: ['1', 0], steps: 30, square_k: 1, base_c: 0.5, start_sigma: 1 }) }
+    await js('document.querySelectorAll(".top .tabs button")[2].click()')
+    await waitFor('editor', '!!document.querySelector(".flow")', 60)
+    await js(`(() => { const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(JSON.stringify(small))}], 'curva.json', { type: 'application/json' })); document.querySelector('.flow').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true })) })()`)
+    await waitFor('o sigmoid_offset escolhido no KSampler do editor', `document.querySelectorAll('.react-flow__node-frames').length === 3 && [...document.querySelectorAll('.react-flow__node-frames select')].some(s => s.value === 'sigmoid_offset')`, 20)
+    await sleep(800)
+    await shot('packs-36-curva-editor')
+    console.log(`Sigmoid Offset Scheduler: ${curver.nodes.length} nó, o da lista, e a opção no KSampler; bibliotecas iguais; a opção e o nó dão a mesma imagem; a curva muda a imagem; os passos são os que o cartão diz (${count('k20') - 1} de 20, ${count('k20steep') - 1} com a curva íngreme, ${count('knone') - 1} com square_k 0)`)
+  }
+  await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
+
+  // Os 8 idiomas na janela mínima: nada cortado nos cartões das dezoito.
   await js('document.querySelector(".nav-item:has([data-icon=settings])").click()')
   await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
   for (const to of Object.keys(LANGS)) {
@@ -1013,7 +1057,7 @@ try {
     await lang(to)
     await openList()
     await sleep(250)
-    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
+    const cut = await js(`[${row}, ${cropRow}, ${detailRow}, ${inpaintRow}, ${saverRow}, ${logicRow}, ${selectRow}, ${mathRow}, ${easyRow}, ${promptRow}, ${kreaRow}, ${weightRow}, ${ostrisRow}, ${reduxRow}, ${guideRow}, ${styleRow}, ${lightRow}, ${curveRow}].flatMap(r => [...r.querySelectorAll('*')]).filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth && getComputedStyle(e).display !== 'inline').map(e => e.className + ': ' + e.innerText.slice(0, 40))`)
     fail(!cut.length && (await js('document.documentElement.scrollWidth <= innerWidth')), `${to}: texto cortado (${cut})`)
     if (to === 'ru' || to === 'ja') await shot(`packs-4-${to}`)
   }
@@ -1023,6 +1067,12 @@ try {
   await app.cdp('Emulation.clearDeviceMetricsOverride')
   await openList()
   console.log('8 idiomas: nada cortado')
+
+  await press(curveRow, 'Remover')
+  await waitFor('aviso de remover', `!!${curveRow}.querySelector('.ext-confirm')`, 5)
+  await press(`${curveRow}.querySelector('.ext-confirm')`, 'Remover')
+  await state('Não instalada', 240, curveRow)
+  fail(!existsSync(path.join(data, 'custom_nodes', CURVE)) && pip('freeze') === freezeBefore && !(await nodesOf(CURVE)).length && !(await listed()) && (await nodesOf(LIGHT)).length === lighter.nodes.length, 'Remover a Sigmoid Offset Scheduler mexeu em mais do que ela, ou deixou a opção na lista.')
 
   await press(lightRow, 'Remover')
   await waitFor('aviso de remover', `!!${lightRow}.querySelector('.ext-confirm')`, 5)
