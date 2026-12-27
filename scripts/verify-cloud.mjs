@@ -1,7 +1,8 @@
 // Prova dos modelos pagos no app real, com um OpenRouter de mentira neste PC (FRAMES_TEST_CLOUD): nenhum centavo é gasto e nada sai para a
 // internet. Numa pasta à parte (<FRAMES_HOME>-cloud, apagada no fim). Confere: recusar e ligar pelo navegador (PKCE conferido de verdade),
 // a chave fora da tela, do log e do disco em claro, o preço antes do clique, clique duplo que cobra uma vez, foto sem os dados da câmera,
-// recusas com o motivo e sem repetir o pedido, falha com a pessoa em outra página, vídeo que chega depois de o app fechar, desligar, e os 8 idiomas.
+// recusas com o motivo e sem repetir o pedido, falha com a pessoa em outra página, vídeo que chega depois de o app fechar,
+// a pergunta ao fechar com imagem paga a caminho, o aviso do Windows de vídeo pronto, desligar, e os 8 idiomas.
 // Uso: npm run verify:cloud
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -10,11 +11,28 @@ import path from 'node:path'
 import { imageSize } from '../src/engine/batch.mjs'
 import { engineKind, enginePaths, framesHome } from '../src/engine/install.mjs'
 import { LANGS } from '../src/i18n.mjs'
-import { launch, sleep } from './cdp.mjs'
+import { connect, launch, sleep } from './cdp.mjs'
 
 /** @param {unknown} ok @param {string} text */
 const fail = (ok, text) => {
   if (!ok) throw new Error(text)
+}
+const INSPECT = 9334
+/** Abre o app com o processo principal à mão: a pergunta do sistema ao fechar ganha a resposta "Manter aberto" e fica anotada. */
+async function openApp() {
+  const app = await launch([`--inspect=${INSPECT}`])
+  try {
+    const host = await connect((await (await fetch(`http://127.0.0.1:${INSPECT}/json`)).json())[0])
+    await host.js(`(() => {
+      const { dialog, BrowserWindow } = process.getBuiltinModule('module').createRequire(process.cwd() + '/x.js')('electron')
+      globalThis.prova = { asked: [], win: BrowserWindow.getAllWindows()[0] }
+      dialog.showMessageBoxSync = (_w, o) => (prova.asked.push(o.message), 0)
+    })()`)
+    return { ...app, host }
+  } catch (err) {
+    app.close()
+    throw err
+  }
 }
 const KEY = 'sk-or-v1-0123456789abcdef0123456789abcdef'
 const real = framesHome()
@@ -93,7 +111,7 @@ Object.assign(process.env, { FRAMES_HOME: home, FRAMES_ENGINE: kind, FRAMES_LANG
 /** @type {any} */
 let app
 try {
-  app = await launch()
+  app = await openApp()
   let { cdp, js, shot, waitFor } = app
   const ready = () => waitFor('motor ligado', '!!document.querySelector(".foot .ready")', 300)
   await ready()
@@ -189,6 +207,10 @@ try {
   await js(`document.querySelector('[data-cloud-go]').disabled || 0`)
   await waitFor('pedido na tela', `!!document.querySelector('[data-cloud-job=image]')`, 10)
   await shot('162-pagos-fazendo')
+  // Fechar agora perderia o que já foi cobrado: a pergunta sai, e "Manter aberto" mantém.
+  await app.host.js('prova.win.close()')
+  const asked = await app.host.js('prova.asked')
+  fail(asked.length === 1 && /pagou/.test(asked[0]), `Fechar com imagem paga a caminho: ${JSON.stringify(asked)}`)
   await waitFor('imagem pronta', `!!document.querySelector('[data-cloud-made] img')?.naturalWidth`, 30)
   await sleep(500)
   fail(paid().length === 1, `Clique duplo pagou ${paid().length} vezes.`)
@@ -256,10 +278,13 @@ try {
   await waitFor('andamento do vídeo', `/40/.test(document.querySelector('[data-cloud-job=video]')?.innerText ?? '')`, 20)
   await shot('166-pagos-video')
   fail(existsSync(secrets[1]) && !readFileSync(secrets[1]).includes(KEY), 'O vídeo pago não ficou anotado, ou foi com a chave.')
-  app.close()
+  // Vídeo aceito fica anotado: fechar pela janela não pergunta nada, e o app sai.
+  await app.host.js('void setTimeout(() => prova.win.close(), 100)')
   await sleep(4000)
+  fail(await fetch(`http://127.0.0.1:${INSPECT}/json`).then(() => false, () => true), 'Só com um vídeo a caminho, fechar a janela não fechou o app.')
+  app.close()
   s.done = true
-  app = await launch()
+  app = await openApp()
   ;({ cdp, js, shot, waitFor } = app)
   await ready()
   await waitFor('vídeo depois de reabrir', `window.api.history().then(h => h.some(e => e.kind === 'video' && e.tool === 'cloud'))`, 40)
@@ -271,6 +296,16 @@ try {
   await waitFor('conta lembrada', `document.querySelector('.page.cloud')?.dataset.cloud === 'on' && document.querySelectorAll('[data-cloud-made]').length === 2`, 20)
   await sleep(800)
   await shot('167-pagos-reaberto')
+
+  // Vídeo que chega com a janela minimizada: um aviso do Windows, um só.
+  const told = () => readFileSync(path.join(data, 'logs', 'frames.log'), 'utf8').split('Windows notification shown.').length - 1
+  const toldBefore = told()
+  await app.host.js('prova.win.minimize()')
+  await js(`window.api.cloudMake('aviso', { model: ${JSON.stringify(s.asked.find(a => a.at === '/api/v1/videos')?.body.model)}, prompt: 'gaivotas no farol', seconds: 8 })`)
+  await waitFor('segundo vídeo', `window.api.history().then(h => h.filter(e => e.kind === 'video').length === 2)`, 40)
+  await sleep(2500)
+  fail(told() === toldBefore + 1, `O vídeo pronto com a janela minimizada deu ${told() - toldBefore} aviso(s) do Windows.`)
+  await app.host.js('prova.win.restore(), prova.win.focus()')
 
   // A chave não está em lugar nenhum que a pessoa mostre ou copie.
   const seen = await js(`(async () => document.documentElement.outerHTML + JSON.stringify([await window.api.cloudState(), await window.api.cloudAccount(), await window.api.history(), { ...localStorage }]))()`)
