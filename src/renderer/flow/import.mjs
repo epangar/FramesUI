@@ -123,6 +123,39 @@ function portsOf(list) {
   })
 }
 
+const POWER = 'Power Lora Loader (rgthree)'
+
+/**
+ * Um subgrafo próprio para cada nó que promove linhas do Power Lora Loader e o divide com outros: as linhas viram nós de dentro
+ * (`powerLoras`), e com um só para todos valeriam as do último.
+ * @param {any} workflow @param {Map<string, any>} defs
+ */
+function ownLoras(workflow, defs) {
+  /** @type {{ graph: any, inside: string[] }[]} */
+  const list = [{ graph: workflow, inside: [] }, ...[...defs].map(([id, graph]) => ({ graph, inside: [id] }))]
+  /** @type {Map<string, number>} */
+  const uses = new Map()
+  const count = (/** @type {any} */ graph) => graph.nodes.forEach((/** @type {any} */ n) => uses.set(n.type, (uses.get(n.type) ?? 0) + 1))
+  list.forEach(l => count(l.graph))
+  // A lista cresce: a cópia também pode ter um destes dentro.
+  for (const { graph, inside } of list)
+    for (const host of graph.nodes) {
+      const def = defs.get(host.type)
+      const proxy = host.properties?.proxyWidgets
+      // Dentro de si mesmo (arquivo estragado) a cópia nunca acabaria.
+      if (!def || !Array.isArray(proxy) || inside.includes(host.type) || (uses.get(host.type) ?? 0) < 2) continue
+      if (!proxy.some(p => Array.isArray(p) && def.nodes.some((/** @type {any} */ n) => n.id === String(p[0]) && n.type === POWER))) continue
+      const copy = { ...structuredClone(def), id: crypto.randomUUID() }
+      // O que se contém passa a conter a cópia, e sai em `withoutLoops` como sairia do original.
+      for (const n of copy.nodes) if (n.type === host.type) n.type = copy.id
+      uses.set(host.type, (uses.get(host.type) ?? 0) - 1)
+      count(copy)
+      list.push({ graph: copy, inside: [...inside, host.type, copy.id] })
+      defs.set(copy.id, copy)
+      host.type = copy.id
+    }
+}
+
 /**
  * Acerta os subgrafos de um fluxo antes de ler os nós (muda o que recebe): as portas ganham nomes únicos, cada nó de subgrafo passa a
  * usar esses nomes e guarda em `overrides` os valores dele, e o campo promovido do jeito antigo (`proxyWidgets`) vira uma entrada, como
@@ -141,6 +174,7 @@ function settleSubgraphs(workflow, defs, catalog) {
       return !own || own === l.id || !ids.has(own)
     })
   }
+  ownLoras(workflow, defs)
   for (const d of defs.values()) Object.assign(d, { inputs: portsOf(d.inputs), outputs: portsOf(d.outputs) })
 
   /** A entrada do subgrafo que alimenta este campo de um nó de dentro; se ninguém alimenta, uma nova. @param {any} def @param {string} id @param {string} field */
@@ -205,7 +239,7 @@ function settleSubgraphs(workflow, defs, catalog) {
         for (const [i, entry] of proxy.entries()) {
           if (!Array.isArray(entry)) continue
           const [id, field] = entry.map(String)
-          const loader = def.nodes.find((/** @type {any} */ n) => n.id === id && n.type === 'Power Lora Loader (rgthree)')
+          const loader = def.nodes.find((/** @type {any} */ n) => n.id === id && n.type === POWER)
           // As linhas dela viram outros nós (`powerLoras`): o valor já entra no de dentro.
           if (loader) loader.overrides = { ...loader.overrides, ...(wv[i] == null ? {} : { [field]: wv[i] }) }
           else values.push([portOf(def, id, field), wv[i]])

@@ -118,6 +118,39 @@ test('dois nós do mesmo subgrafo: cada um com os seus valores, e a seed sortead
   assert.equal(reseed(flow, withSubs(seeded, flow.subs), new Set(['1:10'])), flow, 'fora do que vai rodar, nada muda')
 })
 
+test('dois nós do mesmo subgrafo, só um sorteando a seed: exportar e abrir de novo não solta a seed fixa do outro', () => {
+  const flow = folded()
+  const twin = (id, random) => ({ ...flow.nodes[0], id, ...(random ? { random } : {}) })
+  const cat = { ...catalog, EmptyImage: { ...catalog.EmptyImage, inputs: catalog.EmptyImage.inputs.map(i => (i.name === 'color' ? { ...i, widget: { ...i.widget, control: true } } : i)) } }
+  const nodes = [twin('1', ['color']), twin('2'), twin('3', ['color'])]
+  const wf = json(toWorkflow(nodes, [], [], cat, flow.subs))
+  assert.equal(wf.definitions.subgraphs.filter(s => s.name === 'Quadro').length, 2, 'os dois que sorteiam dividem um')
+  const back = importFlow(wf, cat, { folded: true })
+  assert.deepEqual(back.nodes.map(n => n.random), [['color'], undefined, ['color']])
+  assert.deepEqual(nodes.map(n => n.type), ['quadro', 'quadro', 'quadro'], 'o fluxo na tela não muda')
+})
+
+test('dois nós do mesmo subgrafo com a LoRA promovida: cada um com a sua força', () => {
+  const cat = structuredClone(catalog)
+  cat.LoraLoaderModelOnly ??= { ...cat.LoraLoader, type: 'LoraLoaderModelOnly', inputs: cat.LoraLoader.inputs.filter(i => !/clip/.test(i.name)) }
+  const model = l => [{ name: 'model', type: 'MODEL', link: l }]
+  const host = (id, strength) => ({ id, type: 'l', pos: [0, 0], inputs: model(id), outputs: [{ name: 'MODEL', type: 'MODEL' }], widgets_values: [{ on: true, lora: 'a.safetensors', strength }], properties: { proxyWidgets: [['5', 'lora_1']] } })
+  const file = hosts => ({
+    nodes: [{ id: 9, type: 'CheckpointLoaderSimple', pos: [0, 0], outputs: [{ name: 'MODEL', type: 'MODEL' }], widgets_values: ['x'] }, ...hosts],
+    links: hosts.map(h => [h.id, 9, 0, h.id, 0, 'MODEL']),
+    definitions: { subgraphs: [{ id: 'l', name: 'L', inputs: [{ name: 'model', type: 'MODEL' }], outputs: [{ name: 'MODEL', type: 'MODEL' }], nodes: [{ id: 5, type: 'Power Lora Loader (rgthree)', pos: [0, 0], inputs: model(1), outputs: [{ name: 'MODEL', type: 'MODEL' }], widgets_values: [{}, { on: true, lora: 'a.safetensors', strength: 1 }] }], links: [link(1, -10, 0, 5, 0, 'MODEL'), link(2, 5, 0, -20, 0, 'MODEL')] }] },
+  })
+  const strengths = f => importFlow(f, cat).nodes.filter(n => /^LoraLoader/.test(n.type)).map(n => n.values.strength_model).sort()
+  assert.deepEqual(strengths(file([host(1, 0.2), host(2, 0.8)])), [0.2, 0.8])
+  // O que não promove nada fica com a força de dentro.
+  assert.deepEqual(strengths(file([host(1, 0.2), { ...host(2), widgets_values: [], properties: {} }])), [0.2, 1])
+  assert.equal(importFlow(file([host(1, 0.2)]), cat, { folded: true }).subs[0].id, 'l')
+  // Estragado, com ele dentro de si mesmo: não trava.
+  const loop = file([host(1, 0.2), host(2, 0.8)])
+  loop.definitions.subgraphs[0].nodes.push(host(6, 0.5))
+  assert.deepEqual(strengths(loop), [0.2, 0.8])
+})
+
 test('entrar, mudar e voltar: a mudança fica no subgrafo certo, e o que ninguém usa sai', () => {
   const flow = folded()
   const inside = subAt(flow, ['1', '11'])

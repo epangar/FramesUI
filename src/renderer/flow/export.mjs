@@ -34,36 +34,49 @@ function widgetValues(inputs, values, random = []) {
 }
 
 /**
- * Os subgrafos com o que cada nó deles manda escrito também dentro: a seed sorteada, que o ComfyUI marca no campo de dentro, e, quando só
- * um nó usa o subgrafo, os valores, que as versões antigas dele leem de lá.
- * @param {FlowNode[]} nodes @param {Sub[]} subs de fora para dentro @returns {Sub[]}
+ * O fluxo com o que cada nó de subgrafo manda escrito também dentro: a seed sorteada, que o ComfyUI marca no campo de dentro, e, quando
+ * só um nó usa o subgrafo, os valores, que as versões antigas dele leem de lá. Nós do mesmo subgrafo que sorteiam seeds diferentes
+ * ganham cada um o seu: com um só, a seed fixa de um passaria a mudar.
+ * @param {FlowNode[]} list @param {Sub[]} subs de fora para dentro @returns {{ nodes: FlowNode[], used: Sub[] }}
  */
-function lowered(nodes, subs) {
+function lowered(list, subs) {
+  // Cópias: um nó pode mudar de subgrafo.
+  const nodes = list.map(n => ({ ...n }))
   /** @type {Sub[]} */
-  const done = []
+  const used = []
   for (const s of subs) {
-    const hosts = [nodes, ...done.map(d => d.nodes)].flat().filter(n => n.type === s.id)
-    const inside = new Map(s.nodes.map(n => [n.id, { ...n, values: { ...n.values } }]))
-    for (const e of s.edges) {
-      const port = e.source === IN ? s.inputs[Number(e.sourceHandle.slice(1))]?.name : undefined
-      const n = inside.get(e.target)
-      if (!port || !n || isEnd(n.id)) continue
-      const field = e.targetHandle.slice(2)
-      if (hosts.length === 1 && hosts[0].values[port] !== undefined) n.values[field] = hosts[0].values[port]
-      if (hosts.some(h => h.random?.includes(port))) n.random = [...(n.random ?? []), field]
+    /** @type {Map<string, FlowNode[]>} */
+    const groups = new Map()
+    for (const n of [nodes, ...used.map(d => d.nodes)].flat()) {
+      if (n.type !== s.id) continue
+      const key = s.inputs.filter(p => n.random?.includes(p.name)).map(p => p.name).join('\n')
+      groups.set(key, [...(groups.get(key) ?? []), n])
     }
-    done.push({ ...s, nodes: [...inside.values()] })
+    for (const hosts of groups.values()) {
+      const id = hosts === [...groups.values()][0] ? s.id : crypto.randomUUID()
+      const inside = new Map(s.nodes.map(n => [n.id, { ...n, values: { ...n.values } }]))
+      for (const e of s.edges) {
+        const port = e.source === IN ? s.inputs[Number(e.sourceHandle.slice(1))]?.name : undefined
+        const n = inside.get(e.target)
+        if (!port || !n || isEnd(n.id)) continue
+        const field = e.targetHandle.slice(2)
+        if (hosts.length === 1 && hosts[0].values[port] !== undefined) n.values[field] = hosts[0].values[port]
+        if (hosts[0].random?.includes(port)) n.random = [...(n.random ?? []), field]
+      }
+      for (const h of hosts) h.type = id
+      used.push({ ...s, id, nodes: [...inside.values()] })
+    }
   }
-  return done
+  return { nodes, used }
 }
 
 /**
  * O fluxo no formato do editor do ComfyUI (versão 0.4), com os subgrafos dobrados. Os ids viram números, como ele espera, e nenhum se
  * repete entre os planos.
- * @param {FlowNode[]} nodes @param {FlowEdge[]} edges @param {FlowGroup[]} groups @param {Catalog} catalog @param {Sub[]} [subs]
+ * @param {FlowNode[]} list @param {FlowEdge[]} edges @param {FlowGroup[]} groups @param {Catalog} catalog @param {Sub[]} [subs]
  */
-export function toWorkflow(nodes, edges, groups, catalog, subs = []) {
-  const used = lowered(nodes, usedSubs(nodes, subs))
+export function toWorkflow(list, edges, groups, catalog, subs = []) {
+  const { nodes, used } = lowered(list, usedSubs(list, subs))
   const all = withSubs(catalog, used)
   const last = { node: 0, link: 0 }
   const root = plane(nodes, edges, groups, all, last)
