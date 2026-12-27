@@ -19,6 +19,7 @@
     "verify:packs": "vite build && node scripts/verify-packs.mjs",
     "verify:lang": "vite build && node scripts/verify-languages.mjs",
     "verify:pages": "vite build && node scripts/verify-pages.mjs",
+    "verify:smoke": "vite build && node scripts/verify-pages.mjs --fake",
     "verify:home": "vite build && node scripts/verify-home.mjs",
     "verify:first": "vite build && node scripts/verify-first.mjs",
     "verify:switch": "vite build && node scripts/verify-switch.mjs",
