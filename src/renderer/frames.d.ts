@@ -507,6 +507,8 @@ export interface FilmElement {
   name: string
   look: string
   traits?: Partial<Record<Trait, string>>
+  /** Como a voz soa: vale no Drama curto. */
+  voice?: string
   sheet?: string
 }
 export interface FilmShot {

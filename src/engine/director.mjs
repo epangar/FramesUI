@@ -429,7 +429,7 @@ export function readDirector(answer, { seconds, english: inEnglish = true, studi
 
 // Elementos: personagens e lugares salvos para usar em outros filmes (data/elements.json), com a folha já feita.
 export const MAX_ELEMENTS = 60
-/** @typedef {{ id: string, kind: 'cast' | 'places', name: string, look: string, traits?: Member['traits'], sheet?: string }} Element */
+/** @typedef {{ id: string, kind: 'cast' | 'places', name: string, look: string, traits?: Member['traits'], voice?: string, sheet?: string }} Element */
 
 /**
  * Lê um elemento que a tela manda guardar: tipo, nome, descrição e ficha em texto curto, sem pedir letras na tela e seguro de
@@ -449,12 +449,14 @@ export function readElement(raw) {
   if ([look, ...Object.values(traits)].some(v => WORDS_ON_SCREEN.test(v) || unsafeScene(v))) return { error: 'unsafe or asks for text on screen' }
   const id = text(m.id, 40).replace(/[^\w-]/g, '')
   const sheet = text(m.sheet, 200)
-  return { element: { id, kind, name, look, ...(Object.keys(traits).length ? { traits } : {}), ...(sheet ? { sheet } : {}) } }
+  const voice = kind === 'cast' ? text(m.voice, 160) : ''
+  return { element: { id, kind, name, look, ...(Object.keys(traits).length ? { traits } : {}), ...(voice ? { voice } : {}), ...(sheet ? { sheet } : {}) } }
 }
 
 /**
  * O roteiro com os elementos escolhidos travados: o personagem (ou lugar) de mesmo nome fica com a descrição e a ficha salvas, mesmo
- * que o modelo tenha reescrito alguma palavra; sem ficha salva, o personagem fica sem ficha. @param {FilmPlan} plan @param {Pick<Element, 'kind' | 'name' | 'look' | 'traits'>[]} saved
+ * que o modelo tenha reescrito alguma palavra; sem ficha salva, o personagem fica sem ficha. A voz salva vale no drama; sem ela, fica a
+ * do roteiro. @param {FilmPlan} plan @param {Pick<Element, 'kind' | 'name' | 'look' | 'traits' | 'voice'>[]} saved
  * @returns {FilmPlan}
  */
 export function keepSaved(plan, saved) {
@@ -465,7 +467,7 @@ export function keepSaved(plan, saved) {
     // A ficha é a salva, inteira: personagem salvo antes da ficha volta sem nenhuma, e não com a que o roteiro novo inventou (cabelo,
     // roupa e rosto que a folha salva não tem).
     const { traits: _, ...rest } = m
-    return { ...rest, look: e.look, ...(e.traits ? { traits: e.traits } : {}) }
+    return { ...rest, look: e.look, ...(e.traits ? { traits: e.traits } : {}), ...(e.voice && plan.studio === 'drama' ? { voice: e.voice } : {}) }
   }
   return { ...plan, cast: plan.cast.map(lock('cast')), places: plan.places.map(lock('places')) }
 }
