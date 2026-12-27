@@ -115,6 +115,7 @@
       "src/renderer/flow/import.mjs",
       "src/renderer/flow/everywhere.mjs",
       "src/renderer/flow/look.mjs",
+      "src/renderer/flow/subgraph.mjs",
       "licenses/**",
       "build/icon.ico",
       "build/icon.png",

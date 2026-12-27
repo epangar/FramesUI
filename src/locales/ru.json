@@ -473,7 +473,6 @@
   "Strength": "Сила",
   "Strength of the change": "Сила изменения",
   "Style": "Стиль",
-  "Subgraphs nested too deep were ignored.": "Слишком глубоко вложенные подграфы пропущены.",
   "Template not found.": "Шаблон не найден.",
   "Templates": "Шаблоны",
   "Text encoder": "Текстовый энкодер",
@@ -2356,5 +2355,15 @@
   "Use the settings from this link?": "Использовать настройки из этой ссылки?",
   "They replace what is in the Image tab. Nothing is generated until you click Generate.": "Они заменят то, что сейчас на вкладке «Изображение». Ничего не создаётся, пока вы не нажмёте «Создать».",
   "This description is too long to fit in a link.": "Это описание слишком длинное для ссылки.",
-  "Link copied. Whoever opens it sees the description.": "Ссылка скопирована. Кто её откроет, увидит описание."
+  "Link copied. Whoever opens it sees the description.": "Ссылка скопирована. Кто её откроет, увидит описание.",
+  "Subgraph inputs": "Входы подграфа",
+  "Subgraph outputs": "Выходы подграфа",
+  "Subgraph": "Подграф",
+  "A subgraph that contained itself was left out.": "Подграф, содержавший сам себя, пропущен.",
+  "Open subgraph": "Открыть подграф",
+  "Open subgraph {0}": "Открыть подграф {0}",
+  "set outside the subgraph": "задано снаружи",
+  "Where you are in the workflow": "Где вы в процессе",
+  "Back (Esc)": "Назад (Esc)",
+  "Back": "Назад"
 }

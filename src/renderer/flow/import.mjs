@@ -1,24 +1,26 @@
 // @ts-check
 // Abrir fluxos: formato do Frames, fluxo do editor do ComfyUI (.json, com subgrafos) e pedido de API do ComfyUI,
 // inclusive embutidos numa imagem .png. Puro e sem Buffer, para rodar no navegador e nos testes.
-import { defaultValues, fromPrompt, layout } from './graph.mjs'
+import { activeInputs, defaultValues, fromPrompt, inputType, layout } from './graph.mjs'
 import { lookOf } from './look.mjs'
 import { onlySends, VALUES, wireEverywhere } from './everywhere.mjs'
+import { IN, isEnd, OUT, unfold, withoutLoops } from './subgraph.mjs'
 import { tr, trn } from '../../i18n.mjs'
 
 /** @typedef {import('./graph.mjs').Catalog} Catalog */
 /** @typedef {import('./graph.mjs').FlowNode} FlowNode */
 /** @typedef {import('./graph.mjs').FlowEdge} FlowEdge */
+/** @typedef {import('./subgraph.mjs').Sub} Sub */
 /** Grupo: retângulo com nome e cor que junta nós (não vai ao motor). @typedef {{ id: string, title: string, color: string, x: number, y: number, w: number, h: number }} FlowGroup */
-/** @typedef {{ nodes: FlowNode[], edges: FlowEdge[], groups: FlowGroup[], warnings: string[], kind: 'frames' | 'comfy' | 'comfy-api' }} Imported */
+/** @typedef {{ nodes: FlowNode[], edges: FlowEdge[], groups: FlowGroup[], subs: Sub[], warnings: string[], kind: 'frames' | 'comfy' | 'comfy-api' }} Imported */
 
 export const FRAMES_FORMAT = 'frames-flow'
 
 /**
  * Conteúdo do arquivo de fluxo do Frames.
- * @param {string} name @param {FlowNode[]} nodes @param {FlowEdge[]} edges @param {FlowGroup[]} [groups]
+ * @param {string} name @param {FlowNode[]} nodes @param {FlowEdge[]} edges @param {FlowGroup[]} [groups] @param {Sub[]} [subs]
  */
-export const toFramesFile = (name, nodes, edges, groups = []) => ({ format: FRAMES_FORMAT, version: 1, name, nodes, edges, groups })
+export const toFramesFile = (name, nodes, edges, groups = [], subs = []) => ({ format: FRAMES_FORMAT, version: 1, name, nodes, edges, groups, ...(subs.length ? { subs } : {}) })
 
 /** Grupos que vieram num arquivo: só os de forma válida. @param {unknown} list @returns {FlowGroup[]} */
 const cleanGroups = list =>
@@ -88,79 +90,175 @@ export function readFlowFile(name, bytes) {
  *   outputs?: { name: string, label?: string, type?: string }[], widgets_values?: unknown, widgets_values_named?: unknown, properties?: any, overrides?: Record<string, unknown> }} UiNode
  */
 
-/** @param {any[] | undefined} links @param {string} prefix @returns {Link[]} */
-const normalizeLinks = (links, prefix) =>
+/** @param {any[] | undefined} links @returns {Link[]} */
+const normalizeLinks = links =>
   (links ?? []).map(l => {
     const [id, origin_id, origin_slot, target_id, target_slot, type] = Array.isArray(l) ? l : [l.id, l.origin_id, l.origin_slot, l.target_id, l.target_slot, l.type]
     return {
-      id: `${prefix}${id}`,
+      id: String(id),
       // -10 e -20 são a entrada e a saída de um subgrafo.
-      origin_id: origin_id === -10 ? 'IN' : `${prefix}${origin_id}`,
+      origin_id: origin_id === -10 ? IN : String(origin_id),
       origin_slot: Number(origin_slot),
-      target_id: target_id === -20 ? 'OUT' : `${prefix}${target_id}`,
+      target_id: target_id === -20 ? OUT : String(target_id),
       target_slot: Number(target_slot),
       type,
     }
   })
 
 /**
- * Abre os subgrafos em nós normais, recursivamente.
- * @param {any} graph @param {Map<string, any>} subgraphs @param {string} prefix @param {string[]} warnings @param {Catalog} catalog @param {number} depth
- * @returns {{ nodes: UiNode[], links: Link[] }}
+ * Uma porta de subgrafo lida do arquivo: `raw` é o nome de lá, que pode se repetir; `made`, a que nasceu de um campo promovido.
+ * @typedef {{ name: string, raw: string, type: string, label?: string, made?: boolean }} FilePort
  */
-function flatten(graph, subgraphs, prefix, warnings, catalog, depth = 0) {
-  // Cada transmissão só alcança o subgrafo em que está.
-  let { nodes, links } = wireEverywhere(graph, (graph.nodes ?? []).map((/** @type {any} */ n) => ({ ...n, id: `${prefix}${n.id}` })), normalizeLinks(graph.links, prefix), prefix, catalog)
-  for (const host of [...nodes]) {
-    const def = subgraphs.get(host.type)
-    if (!def) continue
-    if (depth > 8) {
-      warnings.push(tr('Subgraphs nested too deep were ignored.'))
-      continue
+/** @param {any[] | undefined} list @returns {FilePort[]} */
+function portsOf(list) {
+  const used = new Set()
+  return (list ?? []).map((p, k) => {
+    const raw = String(p?.name ?? '')
+    const base = raw || `port_${k + 1}`
+    let name = base
+    for (let n = 2; used.has(name); n++) name = `${base}_${n}`
+    used.add(name)
+    const label = typeof p?.label === 'string' && p.label && p.label !== raw ? p.label.slice(0, 60).replace(/ComfyUI/g, 'FramesUI') : ''
+    return { name, raw, type: String(p?.type ?? '*'), ...(label ? { label } : {}) }
+  })
+}
+
+const POWER = 'Power Lora Loader (rgthree)'
+
+/**
+ * Um subgrafo próprio para cada nó que promove linhas do Power Lora Loader e o divide com outros: as linhas viram nós de dentro
+ * (`powerLoras`), e com um só para todos valeriam as do último.
+ * @param {any} workflow @param {Map<string, any>} defs
+ */
+function ownLoras(workflow, defs) {
+  /** @type {{ graph: any, inside: string[] }[]} */
+  const list = [{ graph: workflow, inside: [] }, ...[...defs].map(([id, graph]) => ({ graph, inside: [id] }))]
+  /** @type {Map<string, number>} */
+  const uses = new Map()
+  const count = (/** @type {any} */ graph) => graph.nodes.forEach((/** @type {any} */ n) => uses.set(n.type, (uses.get(n.type) ?? 0) + 1))
+  list.forEach(l => count(l.graph))
+  // A lista cresce: a cópia também pode ter um destes dentro.
+  for (const { graph, inside } of list)
+    for (const host of graph.nodes) {
+      const def = defs.get(host.type)
+      const proxy = host.properties?.proxyWidgets
+      // Dentro de si mesmo (arquivo estragado) a cópia nunca acabaria.
+      if (!def || !Array.isArray(proxy) || inside.includes(host.type) || (uses.get(host.type) ?? 0) < 2) continue
+      if (!proxy.some(p => Array.isArray(p) && def.nodes.some((/** @type {any} */ n) => n.id === String(p[0]) && n.type === POWER))) continue
+      const copy = { ...structuredClone(def), id: crypto.randomUUID() }
+      // O que se contém passa a conter a cópia, e sai em `withoutLoops` como sairia do original.
+      for (const n of copy.nodes) if (n.type === host.type) n.type = copy.id
+      uses.set(host.type, (uses.get(host.type) ?? 0) - 1)
+      count(copy)
+      list.push({ graph: copy, inside: [...inside, host.type, copy.id] })
+      defs.set(copy.id, copy)
+      host.type = copy.id
     }
-    const inner = flatten(def, subgraphs, `${host.id}:`, warnings, catalog, depth + 1)
-    // Campos promovidos para o nó do subgrafo: o valor de fora vence o de dentro.
-    const proxy = host.properties?.proxyWidgets
-    if (Array.isArray(proxy) && Array.isArray(host.widgets_values) && host.widgets_values.length === proxy.length) {
-      proxy.forEach(([innerId, name], i) => {
-        const target = inner.nodes.find(n => n.id === `${host.id}:${innerId}`)
-        if (target) target.overrides = { ...target.overrides, [name]: /** @type {unknown[]} */ (host.widgets_values)[i] }
-      })
-    }
-    const into = links.filter(l => l.target_id === host.id)
-    const from = links.filter(l => l.origin_id === host.id)
-    /** @type {Link[]} */
-    const added = []
-    // O nó do subgrafo pode mostrar só parte das entradas do subgrafo: o casamento é pelo nome, não pela posição.
-    /** @param {any[]} list @param {any[] | undefined} shown @param {number} k */
-    const slotOf = (list, shown, k) => {
-      const name = list?.[k]?.name
-      const at = (shown ?? []).findIndex(s => s.name === name)
-      if (at >= 0) return at
-      // Pela posição só quando o nó mostra todas as entradas; uma entrada escondida não tem ligação de fora.
-      return !shown || shown.length === (list ?? []).length ? k : -1
-    }
-    // Quem alimenta, de fora, a entrada k do subgrafo.
-    const outer = (/** @type {number} */ k) => into.find(l => l.target_slot === slotOf(def.inputs, host.inputs, k))
-    for (const l of inner.links) {
-      if (l.origin_id === 'IN' && l.target_id !== 'OUT') {
-        const src = outer(l.origin_slot)
-        if (src) added.push({ ...l, id: `${l.id}<`, origin_id: src.origin_id, origin_slot: src.origin_slot })
-      }
-    }
-    for (const l of from) {
-      // Saída do nó (pela posição mostrada) -> saída do subgrafo com o mesmo nome.
-      const name = host.outputs?.[l.origin_slot]?.name
-      const k = (def.outputs ?? []).findIndex((/** @type {any} */ o) => o.name === name)
-      const src = inner.links.find(i => i.target_id === 'OUT' && i.target_slot === (k >= 0 ? k : l.origin_slot))
-      if (!src) continue
-      const origin = src.origin_id === 'IN' ? outer(src.origin_slot) : { origin_id: src.origin_id, origin_slot: src.origin_slot }
-      if (origin) added.push({ ...l, id: `${l.id}>`, origin_id: origin.origin_id, origin_slot: origin.origin_slot })
-    }
-    links = [...links.filter(l => l.target_id !== host.id && l.origin_id !== host.id), ...inner.links.filter(l => l.origin_id !== 'IN' && l.target_id !== 'OUT'), ...added]
-    nodes = [...nodes.filter(n => n !== host), ...inner.nodes]
+}
+
+/**
+ * Acerta os subgrafos de um fluxo antes de ler os nós (muda o que recebe): as portas ganham nomes únicos, cada nó de subgrafo passa a
+ * usar esses nomes e guarda em `overrides` os valores dele, e o campo promovido do jeito antigo (`proxyWidgets`) vira uma entrada, como
+ * o ComfyUI de hoje faz ao abrir.
+ * @param {any} workflow @param {Map<string, any>} defs @param {Catalog} catalog
+ */
+function settleSubgraphs(workflow, defs, catalog) {
+  for (const g of [workflow, ...defs.values()]) {
+    g.nodes = (g.nodes ?? []).map((/** @type {any} */ n) => ({ ...n, id: String(n.id) }))
+    // Sobra de ligação refeita: quando outra chega à mesma entrada, vale a que o nó diz ter.
+    const links = normalizeLinks(g.links)
+    const taken = new Map(g.nodes.flatMap((/** @type {any} */ n) => (n.inputs ?? []).map((/** @type {any} */ i, /** @type {number} */ k) => [`${n.id}:${k}`, String(i?.link)])))
+    const ids = new Set(links.map(l => l.id))
+    g.links = links.filter(l => {
+      const own = taken.get(`${l.target_id}:${l.target_slot}`)
+      return !own || own === l.id || !ids.has(own)
+    })
   }
-  return { nodes, links }
+  ownLoras(workflow, defs)
+  for (const d of defs.values()) Object.assign(d, { inputs: portsOf(d.inputs), outputs: portsOf(d.outputs) })
+
+  /** A entrada do subgrafo que alimenta este campo de um nó de dentro; se ninguém alimenta, uma nova. @param {any} def @param {string} id @param {string} field */
+  const portOf = (def, id, field) => {
+    const known = (/** @type {FilePort[]} */ list) => list.find(p => p.raw === field || p.name === field) ?? list.find(p => p.label === field)
+    if (id === '-1') return known(def.inputs)?.name
+    const node = def.nodes.find((/** @type {any} */ n) => n.id === id)
+    // "$$…" e a prévia de vídeo não são campos: são a imagem do nó de dentro, que aqui já aparece no de fora. O "controle após gerar" é o
+    // dado da seed.
+    if (!node || /^\$\$|^video-preview$|^control_(after|before)_generate$/.test(field)) return
+    const inner = defs.get(node.type) && known(defs.get(node.type).inputs)
+    const name = defs.has(node.type) ? inner?.name : field
+    if (!name) return
+    // O valor de um PrimitiveNode é o dos campos que ele alimenta.
+    /** @type {{ target_id: string, target_slot: number }[]} */
+    let to = def.links.filter((/** @type {Link} */ l) => l.origin_id === id && l.target_id !== OUT)
+    if (node.type !== 'PrimitiveNode') {
+      node.inputs ??= []
+      let at = node.inputs.findIndex((/** @type {any} */ i) => i.name === name)
+      // Sem `widget`: a lista de campos do arquivo é que diz de quem é cada valor (`namesOf`).
+      if (at < 0) at = node.inputs.push({ name }) - 1
+      const link = def.links.find((/** @type {Link} */ l) => l.target_id === id && l.target_slot === at)
+      if (link) return link.origin_id === IN ? def.inputs[link.origin_slot]?.name : undefined
+      to = [{ target_id: id, target_slot: at }]
+    }
+    if (!to.length) return
+    const input = catalog[node.type] && activeInputs(catalog[node.type].inputs, {}).find(i => i.name === name)
+    const k = def.inputs.length
+    def.inputs = portsOf([...def.inputs, { name: field, type: inner?.type ?? (input && inputType(input)) ?? '*' }]).map((p, n) => (n < k ? def.inputs[n] : { ...p, made: true }))
+    for (const t of to) def.links.push({ id: `p${k}-${t.target_id}-${t.target_slot}`, origin_id: IN, origin_slot: k, target_id: t.target_id, target_slot: t.target_slot })
+    return def.inputs[k].name
+  }
+
+  /** De que porta é cada uma que o nó mostra: pelo nome, e pela posição só quando ele mostra todas. @param {any[] | undefined} shown @param {FilePort[]} ports */
+  const match = (shown, ports) => {
+    const free = [...ports]
+    return (shown ?? ports).map((s, k) => {
+      const at = free.findIndex(p => p.raw === s.name)
+      return at >= 0 ? free.splice(at, 1)[0].name : shown?.length === ports.length ? ports[k].name : ''
+    })
+  }
+  const seen = new Set()
+  /** @param {any} graph */
+  const visit = graph => {
+    for (const host of graph.nodes) {
+      const def = defs.get(host.type)
+      if (!def) continue
+      if (!seen.has(def)) seen.add(def), visit(def)
+      const own = def.inputs.filter((/** @type {FilePort} */ p) => !p.made)
+      host.inputs = match(host.inputs, own).map((name, k) => ({ ...host.inputs?.[k], name }))
+      const outs = match(host.outputs, def.outputs).map(name => def.outputs.findIndex((/** @type {FilePort} */ p) => p.name === name))
+      for (const l of graph.links) if (l.origin_id === host.id && outs[l.origin_slot] >= 0) l.origin_slot = outs[l.origin_slot]
+      host.outputs = def.outputs
+
+      // O valor que está no nó vence o de dentro.
+      const wv = Array.isArray(host.widgets_values) ? host.widgets_values : []
+      /** @type {[string | undefined, unknown][]} */
+      const values = []
+      const proxy = host.properties?.proxyWidgets
+      const named = host.widgets_values_named
+      if (Array.isArray(proxy)) {
+        for (const [i, entry] of proxy.entries()) {
+          if (!Array.isArray(entry)) continue
+          const [id, field] = entry.map(String)
+          const loader = def.nodes.find((/** @type {any} */ n) => n.id === id && n.type === POWER)
+          // As linhas dela viram outros nós (`powerLoras`): o valor já entra no de dentro.
+          if (loader) loader.overrides = { ...loader.overrides, ...(wv[i] == null ? {} : { [field]: wv[i] }) }
+          else values.push([portOf(def, id, field), wv[i]])
+        }
+      } else if (named && typeof named === 'object') {
+        // Dos nomes sai só a ordem, como em `namesOf`.
+        const keys = Object.keys(named)
+        for (const p of own) if (Object.hasOwn(named, p.raw)) values.push([p.name, wv.length === keys.length ? wv[keys.indexOf(p.raw)] : named[p.raw]])
+      } else {
+        const fields = own.filter((/** @type {FilePort} */ _, /** @type {number} */ k) => {
+          const l = def.links.find((/** @type {Link} */ l) => l.origin_id === IN && l.origin_slot === k)
+          return !!def.nodes.find((/** @type {any} */ n) => n.id === l?.target_id)?.inputs?.[l.target_slot]?.widget
+        })
+        if (fields.length === wv.length) fields.forEach((/** @type {FilePort} */ p, /** @type {number} */ k) => values.push([p.name, wv[k]]))
+      }
+      host.overrides = Object.fromEntries(values.filter(([name, v]) => name && v != null))
+    }
+  }
+  visit(workflow)
 }
 
 /** Botões da rgthree que só existem na tela: ligam e desligam outros nós, e o estado já está salvo em cada um deles. */
@@ -257,12 +355,9 @@ function mxNumbers(node, links) {
 /**
  * Remove o que o editor do Frames não tem como nó, refazendo as ligações em volta. Notas, reroutes e nós pulados ou
  * silenciados ficam como estão (o editor mostra; `runnable` resolve ao rodar).
- * @param {UiNode[]} nodes @param {Link[]} links @param {Catalog} catalog @param {string[]} warnings
+ * @param {UiNode[]} nodes @param {Link[]} links @param {Catalog} catalog @param {{ notes: number, controls: number, stops: number }} left quantos ficaram de fora
  */
-function simplify(nodes, links, catalog, warnings) {
-  let notes = 0
-  let controls = 0
-  let stops = 0
+function simplify(nodes, links, catalog, left) {
   // Os PrimitiveNode primeiro: o valor deles precisa estar no nó de destino antes de ele virar outro.
   // O Combo Clone da Use Everywhere é a mesma coisa para um campo de lista.
   const spreads = (/** @type {UiNode} */ n) => n.type === 'PrimitiveNode' || (n.type === 'Combo Clone' && !links.some(l => l.target_id === n.id))
@@ -282,13 +377,13 @@ function simplify(nodes, links, catalog, warnings) {
       }
       drop()
     } else if (!(node.type in catalog) && /Note$/.test(node.type)) {
-      notes++
+      left.notes++
       drop()
     } else if (node.type === 'Reroute (rgthree)' || node.type === 'mxReroute') {
       node.type = 'Reroute'
     } else if (node.type === 'mxStop') {
       // Lá ele para a execução até a pessoa mandar continuar; pulado, só passa.
-      if (node.mode !== 4) stops++
+      if (node.mode !== 4) left.stops++
       node.type = 'Reroute'
     } else if (Object.hasOwn(MX, node.type) && 'PrimitiveInt' in catalog && 'PrimitiveFloat' in catalog) {
       const made = mxNumbers(node, links)
@@ -311,13 +406,10 @@ function simplify(nodes, links, catalog, warnings) {
       nodes = nodes.flatMap(n => (n === node ? made.nodes : [n]))
       links = made.links
     } else if (CONTROLS.test(node.type)) {
-      controls++
+      left.controls++
       drop()
     }
   }
-  if (controls) warnings.push(trn(controls, '{0} control that skips or mutes other nodes was left out; those nodes stay as they were saved.', '{0} controls that skip or mute other nodes were left out; those nodes stay as they were saved.'))
-  if (stops) warnings.push(trn(stops, '{0} pause was left out; the workflow runs to the end without stopping there.', '{0} pauses were left out; the workflow runs to the end without stopping there.'))
-  if (notes) warnings.push(trn(notes, '{0} note was left out.', '{0} notes were left out.'))
   return { nodes, links }
 }
 
@@ -445,69 +537,163 @@ export function settleNames(nodes, edges) {
   }
 }
 
-/**
- * Converte um fluxo do editor do ComfyUI (o .json que ele salva) no grafo do Frames.
- * @param {any} workflow @param {Catalog} catalog
- * @returns {Imported}
- */
-export function fromWorkflow(workflow, catalog) {
-  /** @type {string[]} */
-  const warnings = []
-  const subgraphs = new Map((workflow.definitions?.subgraphs ?? []).map((/** @type {any} */ s) => [s.id, s]))
-  const flat = flatten(workflow, subgraphs, '', warnings, catalog)
-  const { nodes: ui, links } = simplify(flat.nodes, flat.links, catalog, warnings)
-
-  const missing = new Set()
-  /** @type {FlowNode[]} */
-  const nodes = ui.map(n => {
-    const def = catalog[n.type]
-    if (!def) missing.add(n.type)
-    const names = namesOf(n)
-    const { values, random } = def ? readWidgets(def, n.widgets_values, names) : { values: {}, random: [] }
-    Object.assign(values, n.overrides)
-    cleanPrefix(values)
-    const pos = Array.isArray(n.pos) ? n.pos : n.pos ? [n.pos[0], n.pos[1]] : [0, 0]
-    // O nome só quando a pessoa trocou: o padrão aparece traduzido.
-    const plain = n.type === 'Reroute' || (!!def?.virtual && !def.outputs.length)
-    const named = typeof n.title === 'string' && n.title !== n.type && n.title !== def?.title && !plain ? n.title.replace(/ComfyUI/g, 'FramesUI') : undefined
-    const look = lookOf({ title: named, color: n.color, collapsed: !!n.flags?.collapsed && !plain, random })
-    // Lá também: Set pulado ou silenciado e Get pulado entregam o valor do mesmo jeito.
-    const mode = (n.mode === 2 && n.type !== 'SetNode') || (n.mode === 4 && n.type !== 'SetNode' && n.type !== 'GetNode') ? { mode: n.mode } : {}
-    // Nó que o motor não tem: guarda o que o arquivo diz dele (`io` em graph.mjs).
-    const ins = (n.inputs ?? []).filter(i => i.name)
-    const io = def ? {} : { io: { inputs: Object.fromEntries(ins.map(i => [i.name, String(i.type ?? '*')])), outputs: (n.outputs ?? []).map(o => String(o.type ?? '*')), fields: ins.filter(i => i.widget).map(i => i.name), widgets: n.widgets_values, ...(names ? { names } : {}), properties: n.properties } }
-    return { id: String(n.id), type: n.type, position: { x: Number(pos[0]) || 0, y: Number(pos[1]) || 0 }, values, ...mode, ...io, ...look }
-  })
-
-  const byId = new Map(ui.map(n => [n.id, n]))
-  /** @type {FlowEdge[]} */
-  const edges = []
-  let lost = 0
-  for (const l of links) {
-    // A entrada do reroute não tem nome no ComfyUI, e a do Set tem o nome do tipo.
-    const target = byId.get(l.target_id)
-    const name = target?.type === 'Reroute' ? 'in' : target?.type === 'SetNode' ? 'value' : target?.inputs?.[l.target_slot]?.name
-    if (!name || !byId.has(l.origin_id)) {
-      lost++
-      continue
-    }
-    edges.push({ id: `${l.origin_id}:${l.origin_slot}-${l.target_id}:${name}`, source: l.origin_id, sourceHandle: `o${l.origin_slot}`, target: l.target_id, targetHandle: `i:${name}` })
-  }
-  if (lost) warnings.push(trn(lost, '{0} connection could not be restored.', '{0} connections could not be restored.'))
-  if (missing.size) warnings.push(tr('The installed engine does not have: {0}.', [...missing].join(', ')))
-
-  // Subgrafo aberto traz posições de outro plano: reorganiza tudo para não sobrepor (e aí os grupos não batem mais).
-  const named = settleNames(nodes, edges)
-  const placed = subgraphs.size ? layout(named.nodes, named.edges, catalog) : named.nodes
-  /** @type {any[]} */
-  const comfyGroups = subgraphs.size ? [] : workflow.groups ?? []
-  const groups = cleanGroups(
-    comfyGroups.map(g => {
+/** @param {any[] | undefined} groups @returns {FlowGroup[]} */
+const comfyGroups = groups =>
+  cleanGroups(
+    (Array.isArray(groups) ? groups : []).map(g => {
       const [x, y, w, h] = Array.isArray(g?.bounding) ? g.bounding.map(Number) : []
       return { id: `g${g?.id ?? ''}`, title: g?.title, color: g?.color, x, y, w, h }
     }),
   ).map((g, i) => ({ ...g, id: `g${i}` }))
-  return { nodes: placed, edges: named.edges, groups, warnings, kind: 'comfy' }
+
+/** Onde ficam as bordas de um subgrafo: no lugar que o arquivo diz ou, sem ele, dos dois lados dos nós. @param {any} def @param {FlowNode[]} nodes @returns {FlowNode[]} */
+function endsOf(def, nodes) {
+  const xs = nodes.map(n => n.position.x)
+  const y = nodes.length ? Math.min(...nodes.map(n => n.position.y)) : 0
+  const at = (/** @type {any} */ box, /** @type {number} */ x) => (Array.isArray(box) && Number.isFinite(box[0]) && Number.isFinite(box[1]) ? { x: box[0], y: box[1] } : { x, y })
+  // A borda aqui é larga como um nó: a da entrada anda para a esquerda, para não ficar em cima do primeiro.
+  const left = nodes.length ? Math.min(...xs) - 360 : 0
+  const from = at(def.inputNode?.bounding, left)
+  return [
+    { id: IN, type: IN, position: { x: Math.min(from.x, left), y: from.y }, values: {} },
+    { id: OUT, type: OUT, position: at(def.outputNode?.bounding, nodes.length ? Math.max(...xs) + 360 : 720), values: {} },
+  ]
+}
+
+/** A seed marcada para mudar a cada execução passa do campo de dentro para o nó do subgrafo, que é quem manda no valor. @param {import('./subgraph.mjs').Flow} flow */
+function raiseRandom({ nodes, subs }) {
+  // As de dentro primeiro. A lista do arquivo não tem ordem: repete até nada mais subir.
+  for (let moved = true; moved; ) {
+    moved = false
+    for (const s of subs)
+      for (const e of s.edges) {
+        const n = e.source === IN ? s.nodes.find(n => n.id === e.target) : undefined
+        const field = e.targetHandle.slice(2)
+        if (!n?.random?.includes(field)) continue
+        moved = true
+        n.random = n.random.filter(r => r !== field)
+        const port = s.inputs[Number(e.sourceHandle.slice(1))].name
+        for (const host of [nodes, ...subs.map(o => o.nodes)].flat()) if (host.type === s.id) host.random = [...new Set([...(host.random ?? []), port])]
+      }
+  }
+  for (const n of [nodes, ...subs.map(s => s.nodes)].flat()) if (!n.random?.length) delete n.random
+}
+
+/**
+ * Converte um fluxo do editor do ComfyUI (o .json que ele salva) no grafo do Frames, com os subgrafos dobrados.
+ * @param {any} file @param {Catalog} catalog
+ * @returns {Imported}
+ */
+export function fromWorkflow(file, catalog) {
+  const workflow = structuredClone(file)
+  /** @type {Map<string, any>} */
+  const defs = new Map((workflow.definitions?.subgraphs ?? []).map((/** @type {any} */ s) => [s.id, s]))
+  settleSubgraphs(workflow, defs, catalog)
+  const left = { notes: 0, controls: 0, stops: 0 }
+  const missing = new Set()
+  let lost = 0
+
+  /** Um plano do fluxo (o de fora ou o de dentro de um subgrafo). @param {any} graph @returns {{ nodes: FlowNode[], edges: FlowEdge[], groups: FlowGroup[] }} */
+  const read = graph => {
+    // Cada transmissão só alcança o subgrafo em que está.
+    const wired = wireEverywhere(graph, graph.nodes, graph.links, catalog)
+    const { nodes: ui, links } = simplify(wired.nodes, wired.links, catalog, left)
+    /** @type {FlowNode[]} */
+    const nodes = ui.map(n => {
+      const sub = defs.get(n.type)
+      const def = sub ? undefined : catalog[n.type]
+      if (!def && !sub) missing.add(n.type)
+      const names = namesOf(n)
+      const { values, random } = def ? readWidgets(def, n.widgets_values, names) : { values: {}, random: [] }
+      Object.assign(values, n.overrides)
+      cleanPrefix(values)
+      const pos = Array.isArray(n.pos) ? n.pos : n.pos ? [n.pos[0], n.pos[1]] : [0, 0]
+      // O nome só quando a pessoa trocou: o padrão aparece traduzido.
+      const plain = n.type === 'Reroute' || (!!def?.virtual && !def.outputs.length)
+      const named = typeof n.title === 'string' && n.title !== n.type && n.title !== (sub?.name ?? def?.title) && !plain ? n.title.replace(/ComfyUI/g, 'FramesUI') : undefined
+      const look = lookOf({ title: named, color: n.color, collapsed: !!n.flags?.collapsed && !plain, random })
+      // Lá também: Set pulado ou silenciado e Get pulado entregam o valor do mesmo jeito.
+      const mode = (n.mode === 2 && n.type !== 'SetNode') || (n.mode === 4 && n.type !== 'SetNode' && n.type !== 'GetNode') ? { mode: n.mode } : {}
+      // Nó que o motor não tem: guarda o que o arquivo diz dele (`io` em graph.mjs).
+      const ins = (n.inputs ?? []).filter(i => i.name)
+      const io = def || sub ? {} : { io: { inputs: Object.fromEntries(ins.map(i => [i.name, String(i.type ?? '*')])), outputs: (n.outputs ?? []).map(o => String(o.type ?? '*')), fields: ins.filter(i => i.widget).map(i => i.name), widgets: n.widgets_values, ...(names ? { names } : {}), properties: n.properties } }
+      return { id: n.id, type: n.type, position: { x: Number(pos[0]) || 0, y: Number(pos[1]) || 0 }, values, ...mode, ...io, ...look }
+    })
+
+    const byId = new Map(ui.map(n => [n.id, n]))
+    /** @type {FlowEdge[]} */
+    const edges = []
+    for (const l of links) {
+      // A entrada do reroute não tem nome no ComfyUI, e a do Set tem o nome do tipo.
+      const target = byId.get(l.target_id)
+      const name = l.target_id === OUT ? graph.outputs?.[l.target_slot]?.name : target?.type === 'Reroute' ? 'in' : target?.type === 'SetNode' ? 'value' : target?.inputs?.[l.target_slot]?.name
+      if (!name || !(byId.has(l.origin_id) || (l.origin_id === IN && graph.inputs?.[l.origin_slot]))) {
+        lost++
+        continue
+      }
+      edges.push({ id: `${l.origin_id}:${l.origin_slot}-${l.target_id}:${name}`, source: l.origin_id, sourceHandle: `o${l.origin_slot}`, target: l.target_id, targetHandle: `i:${name}` })
+    }
+    return { ...settleNames(nodes, edges), groups: comfyGroups(graph.groups) }
+  }
+
+  const root = read(workflow)
+  /** @type {Sub[]} */
+  const subs = [...defs.values()].map(d => {
+    const { nodes, edges, groups } = read(d)
+    const ports = (/** @type {FilePort[]} */ list) => list.map(({ name, type, label }) => ({ name, type, ...(label ? { label } : {}) }))
+    return { id: String(d.id), name: String(d.name ?? tr('Subgraph')).slice(0, 60).replace(/ComfyUI/g, 'FramesUI'), inputs: ports(d.inputs), outputs: ports(d.outputs), nodes: [...endsOf(d, nodes), ...nodes], edges, groups }
+  })
+  const flow = withoutLoops({ ...root, subs })
+  raiseRandom(flow)
+
+  /** @type {string[]} */
+  const warnings = []
+  if (flow.nodes.length < root.nodes.length || flow.subs.some((s, i) => s !== subs[i])) warnings.push(tr('A subgraph that contained itself was left out.'))
+  if (left.controls) warnings.push(trn(left.controls, '{0} control that skips or mutes other nodes was left out; those nodes stay as they were saved.', '{0} controls that skip or mute other nodes were left out; those nodes stay as they were saved.'))
+  if (left.stops) warnings.push(trn(left.stops, '{0} pause was left out; the workflow runs to the end without stopping there.', '{0} pauses were left out; the workflow runs to the end without stopping there.'))
+  if (left.notes) warnings.push(trn(left.notes, '{0} note was left out.', '{0} notes were left out.'))
+  if (lost) warnings.push(trn(lost, '{0} connection could not be restored.', '{0} connections could not be restored.'))
+  if (missing.size) warnings.push(tr('The installed engine does not have: {0}.', [...missing].join(', ')))
+  return { ...flow, warnings, kind: 'comfy' }
+}
+
+/** Os nós e ligações que rodam, com todo subgrafo aberto e cada Set e Get valendo só no dele. @param {Pick<import('./subgraph.mjs').Flow, 'nodes' | 'edges' | 'subs'>} flow */
+export function flatten({ nodes, edges, subs }) {
+  if (!subs.length) return { nodes, edges }
+  const open = unfold(nodes, edges, subs)
+  return settleNames(open.nodes, open.edges)
+}
+
+/**
+ * O fluxo com todo subgrafo aberto em nós normais. As posições vêm de planos diferentes: reorganiza tudo para não sobrepor (e aí os
+ * grupos não batem mais). @param {Imported} flow @param {Catalog} catalog @returns {Imported}
+ */
+function opened(flow, catalog) {
+  if (!flow.subs.length) return flow
+  const { nodes, edges } = flatten(flow)
+  return { ...flow, nodes: layout(nodes, edges, catalog), edges, groups: [], subs: [] }
+}
+
+/** Subgrafos que vieram num arquivo do Frames: só os de forma válida. @param {unknown} list @returns {Sub[]} */
+const cleanSubs = list =>
+  (Array.isArray(list) ? list : [])
+    .filter(s => typeof s?.id === 'string' && [s.nodes, s.edges, s.inputs, s.outputs].every(Array.isArray))
+    .map(s => ({ ...s, name: String(s.name ?? '').slice(0, 60), groups: cleanGroups(s.groups) }))
+
+/**
+ * Um fluxo guardado pelo Frames (arquivo ou aba) pronto para o editor: os nós que faltavam e o motor agora tem voltam, e os nomes de
+ * Set e Get se acertam. @param {{ nodes: any[], edges: any[], groups?: unknown, subs?: unknown }} kept @param {Catalog} catalog
+ */
+export function reviveFlow(kept, catalog) {
+  /** @param {any} g */
+  const wake = g => settleNames(g.nodes.map((/** @type {any} */ { title, color, collapsed, random, ...n }) => revive({ ...n, ...lookOf({ title, color, collapsed, random }) }, catalog)), g.edges)
+  return withoutLoops({ ...wake(kept), groups: cleanGroups(kept.groups), subs: cleanSubs(kept.subs).map(s => ({ ...s, ...wake(s) })) })
+}
+
+/** Os tipos de nó que o motor não tem, também dentro dos subgrafos. @param {import('./subgraph.mjs').Flow} flow @param {Catalog} catalog */
+export function missingTypes({ nodes, subs }, catalog) {
+  const own = new Set(subs.map(s => s.id))
+  return [...new Set([nodes, ...subs.map(s => s.nodes)].flat().map(n => n.type))].filter(t => !(t in catalog) && !own.has(t) && !isEnd(t))
 }
 
 /** O pedido de API sem a Use Everywhere: nele as ligações já estão prontas. @param {Record<string, any>} prompt @param {Catalog} catalog */
@@ -521,23 +707,30 @@ const withoutEverywhere = (prompt, catalog) =>
   )
 
 /**
- * Reconhece o formato e monta o grafo do editor.
- * @param {unknown} json @param {Catalog} catalog
+ * Reconhece o formato e monta o grafo do editor. `folded`: com os subgrafos dobrados, para o editor; sem ele, já abertos em nós normais,
+ * para quem só quer o que roda.
+ * @param {unknown} json @param {Catalog} catalog @param {{ folded?: boolean }} [how]
  * @returns {Imported}
  */
-export function importFlow(json, catalog) {
+export function importFlow(json, catalog, { folded } = {}) {
+  const flow = readFlow(json, catalog)
+  return folded ? flow : opened(flow, catalog)
+}
+
+/** @param {unknown} json @param {Catalog} catalog @returns {Imported} */
+function readFlow(json, catalog) {
   const data = /** @type {any} */ (json)
   if (data?.format === FRAMES_FORMAT && Array.isArray(data.nodes) && Array.isArray(data.edges)) {
-    const missing = [...new Set(data.nodes.map((/** @type {FlowNode} */ n) => n.type).filter((/** @type {string} */ t) => !(t in catalog)))]
-    const nodes = data.nodes.map((/** @type {any} */ { title, color, collapsed, random, ...n }) => revive({ ...n, ...lookOf({ title, color, collapsed, random }) }, catalog))
-    return { ...settleNames(nodes, data.edges), groups: cleanGroups(data.groups), warnings: missing.length ? [tr('The installed engine does not have: {0}.', missing.join(', '))] : [], kind: 'frames' }
+    const flow = reviveFlow(data, catalog)
+    const missing = missingTypes(flow, catalog)
+    return { ...flow, warnings: missing.length ? [tr('The installed engine does not have: {0}.', missing.join(', '))] : [], kind: 'frames' }
   }
   if (Array.isArray(data?.nodes)) return fromWorkflow(data, catalog)
   const values = data && typeof data === 'object' ? Object.values(data) : []
   if (values.length && values.every(v => v && typeof v === 'object' && typeof v.class_type === 'string')) {
     const { nodes, edges } = fromPrompt(withoutEverywhere(data, catalog), catalog)
     const missing = [...new Set(nodes.map(n => n.type).filter(t => !(t in catalog)))]
-    return { nodes, edges, groups: [], warnings: missing.length ? [tr('The installed engine does not have: {0}.', missing.join(', '))] : [], kind: 'comfy-api' }
+    return { nodes, edges, groups: [], subs: [], warnings: missing.length ? [tr('The installed engine does not have: {0}.', missing.join(', '))] : [], kind: 'comfy-api' }
   }
   throw new Error(tr('This file is not a workflow that FramesUI recognizes.'))
 }

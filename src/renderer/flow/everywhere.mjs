@@ -51,16 +51,16 @@ const NAMES = [
 
 /**
  * Liga o que as transmissões alcançam num fluxo (ou num subgrafo) e tira os nós que só transmitem.
- * @param {any} graph o fluxo do arquivo, pelos grupos e pelas saídas do subgrafo @param {UiNode[]} nodes @param {Link[]} links @param {string} prefix @param {Catalog} catalog
+ * @param {any} graph o fluxo do arquivo, pelos grupos e pelas saídas do subgrafo @param {UiNode[]} nodes @param {Link[]} links @param {Catalog} catalog
  * @returns {{ nodes: UiNode[], links: Link[] }}
  */
-export function wireEverywhere(graph, nodes, links, prefix, catalog) {
+export function wireEverywhere(graph, nodes, links, catalog) {
   if (!nodes.some(n => isSender(n.type) || n.properties?.ue_convert)) return { nodes, links }
   const byId = new Map(nodes.map(n => [n.id, n]))
   // Versões antigas dela deixavam no arquivo as ligações que punham para rodar: nenhuma entrada aponta para elas.
   links = links.filter(l => {
     const input = byId.get(l.target_id)?.inputs?.[l.target_slot]
-    return (l.origin_id === 'IN' || byId.has(l.origin_id)) && (l.target_id === 'OUT' || (!!input && (input.link === undefined || `${prefix}${input.link}` === l.id)))
+    return (l.origin_id === 'IN' || byId.has(l.origin_id)) && (l.target_id === 'OUT' || (!!input && (input.link === undefined || String(input.link) === l.id)))
   })
   const groups = graph.groups ?? []
 
@@ -151,7 +151,7 @@ export function wireEverywhere(graph, nodes, links, prefix, catalog) {
       if (input.widget ? open && !open[input.name] : ue?.input_ue_unconnectable?.[input.name]) return
       const [best, next] = senders.filter(s => s.fits(to, input)).sort((a, b) => b.priority - a.priority)
       if (!best || best.priority === next?.priority) return
-      made.push({ id: `${prefix}ue${made.length}`, origin_id: best.from.origin_id, origin_slot: best.from.origin_slot, target_id: to.id, target_slot: slot, type: best.type })
+      made.push({ id: `ue${made.length}`, origin_id: best.from.origin_id, origin_slot: best.from.origin_slot, target_id: to.id, target_slot: slot, type: best.type })
     })
   }
   const gone = new Set(nodes.filter(n => onlySends(n.type)).map(n => n.id))

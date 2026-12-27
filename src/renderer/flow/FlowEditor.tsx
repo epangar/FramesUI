@@ -28,6 +28,8 @@ import '@xyflow/react/dist/base.css'
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
+  ArrowLeft,
+  ArrowSquareIn,
   ArrowsCounterClockwise,
   CaretRight,
   CornersOut,
@@ -63,10 +65,11 @@ import {
   isPass,
   SWITCH,
 } from './graph.mjs'
-import { importFlow, readFlowFile, revive, settleNames, toFramesFile, type FlowGroup, type Imported } from './import.mjs'
+import { flatten, importFlow, missingTypes, readFlowFile, reviveFlow, toFramesFile, type FlowGroup, type Imported } from './import.mjs'
+import { copySubs, IN, isEnd, putAt, reseed, subAt, usedSubs, withSubs, type Flow, type Graph, type Sub } from './subgraph.mjs'
 import { toApi, toWorkflow } from './export.mjs'
 import { templateModels } from '../../engine/templates.mjs'
-import { arrange, dropTab, framed, freshSeeds, lookOf, MAX_TABS, readTab, readTabs, writeTab, writeTabs, type Doc, type Look } from './look.mjs'
+import { arrange, dropTab, framed, lookOf, MAX_TABS, readTab, readTabs, writeTab, writeTabs, type Doc, type Look } from './look.mjs'
 import { confirmDelete } from '../Confirm'
 import { size } from '../fit'
 import { Mark3D } from '../Mark3D'
@@ -77,7 +80,8 @@ import { FileButton } from '../FileButton'
 type Status = 'running' | 'done' | 'error'
 // ms: tempo da última execução; cached: veio pronto de uma execução anterior.
 // mode: 2 silenciado, 4 pulado (como no ComfyUI).
-type FData = { type: string; values: Record<string, unknown>; mode?: number; io?: FlowNode['io']; status?: Status; error?: string; images?: string[]; texts?: string[]; ms?: number; cached?: boolean; renaming?: boolean } & Look
+type Live = { status?: Status; error?: string; images?: string[]; texts?: string[]; ms?: number; cached?: boolean }
+type FData = { type: string; values: Record<string, unknown>; mode?: number; io?: FlowNode['io']; renaming?: boolean } & Live & Look
 type FNode = Node<FData, 'frames'>
 type GData = { title: string; color: string }
 type GNode = Node<GData, 'fgroup'>
@@ -85,6 +89,8 @@ type AnyNode = FNode | GNode
 
 // Folga do enquadramento em pixels (no React Flow 13 número é pixel, não fração); em cima e embaixo ficam as barras e o aviso.
 const FIT_PADDING = { top: 76, bottom: 76, left: 32, right: 32 }
+/** Dentro de um subgrafo, a trilha ocupa mais uma linha em cima. */
+const fitPadding = () => (document.querySelector('.flow-crumbs') ? { ...FIT_PADDING, top: 124 } : FIT_PADDING)
 // Fluxo que não cabe inteiro: ao abrir, o começo a 90% (texto com pelo menos 11 px); no botão "Ajustar à tela", a 60%, que mostra mais.
 const START = 0.9
 const START_WIDE = 0.6
@@ -96,8 +102,9 @@ function useFrame() {
     const boxes = flow.getNodes().map(n => flow.getNodesBounds([n]))
     const { width, height } = viewportStore.getState()
     if (!boxes.length || !width || !height) return false
-    const room = { width: width - FIT_PADDING.left - FIT_PADDING.right, height: height - FIT_PADDING.top - FIT_PADDING.bottom }
-    void flow.fitBounds(framed(boxes, room, zoom), { padding: FIT_PADDING, duration })
+    const padding = fitPadding()
+    const room = { width: width - padding.left - padding.right, height: height - padding.top - padding.bottom }
+    void flow.fitBounds(framed(boxes, room, zoom), { padding, duration })
     return true
   }
 }
@@ -184,6 +191,8 @@ const TYPE_COLORS: Record<string, string> = {
 }
 const color = (type: string) => TYPE_COLORS[type.split(',')[0]] ?? '#9b9ba1'
 const title = (def: NodeDef) => (TITLES[def.type] ? tr(TITLES[def.type]) : def.title)
+/** Nota: texto no canvas, sem portas de saída. A borda de saída de um subgrafo também não tem, mas não é nota. */
+const isNote = (def: NodeDef | undefined) => !!def?.virtual && !def.outputs.length && !isEnd(def.type)
 // "formato.codec" mostra só "codec"; "values.a" mostra "a".
 const label = (name: string) => LABELS[name] ? tr(LABELS[name]) : name.split('.').pop()!.replace(/_/g, ' ')
 
@@ -201,6 +210,7 @@ const Ctx = createContext<{
   toggleRandom: (id: string, name: string) => void
   setGroup: (id: string, patch: Partial<GData>) => void
   commit: () => void
+  enter: (id: string) => void
 }>(null!)
 
 // Cores de grupo: tons apagados que não brigam com o laranja do sistema.
@@ -351,10 +361,11 @@ const duration = (ms: number) => {
 const AUDIO = /^data:audio\/|\.(flac|mp3|wav|opus|ogg)$/i
 
 const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FNode>) {
-  const { catalog, runTo, rename, setLook } = useContext(Ctx)
+  const { catalog, runTo, rename, setLook, enter } = useContext(Ctx)
   // Só as ligações deste nó: ligar ou desligar outro nó não redesenha este.
   const conns = useNodeConnections({ handleType: 'target' })
   const connected = useMemo(() => new Set(conns.map(c => (c.targetHandle ?? '').slice(2))), [conns])
+  const outside = useMemo(() => new Set(conns.filter(c => c.source === IN).map(c => (c.targetHandle ?? '').slice(2))), [conns])
   const def = catalog[data.type]
   if (data.type === 'Reroute') {
     return (
@@ -364,7 +375,7 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
       </div>
     )
   }
-  if (def?.virtual && !def.outputs.length) return <NoteNode id={id} text={String(data.values.text ?? '')} selected={selected} />
+  if (isNote(def)) return <NoteNode id={id} text={String(data.values.text ?? '')} selected={selected} />
   if (!def) {
     return (
       <div className="fnode" data-status="error">
@@ -376,9 +387,10 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
   const inputs = activeInputs(def.inputs, data.values, connected)
   const links = inputs.filter(i => i.link)
   const widgets = inputs.filter(i => i.widget)
+  const end = isEnd(data.type)
   return (
-    <div className="fnode" data-status={data.status} data-selected={selected || undefined} data-output={def.outputNode || undefined} data-mode={MODES[data.mode ?? 0]} data-tint={data.color ? '' : undefined} data-collapsed={data.collapsed || undefined} style={data.color ? ({ '--tint': data.color } as CSSProperties) : undefined}>
-      <header title={[data.title && title(def), def.description].filter(Boolean).join('\n') || undefined} onDoubleClick={() => rename(id, true)}>
+    <div className="fnode" data-sub={def.sub || undefined} data-end={end || undefined} data-status={data.status} data-selected={selected || undefined} data-output={def.outputNode || undefined} data-mode={MODES[data.mode ?? 0]} data-tint={data.color ? '' : undefined} data-collapsed={data.collapsed || undefined} style={data.color ? ({ '--tint': data.color } as CSSProperties) : undefined}>
+      <header title={[data.title && title(def), def.description].filter(Boolean).join('\n') || undefined} onDoubleClick={() => !def.sub && !end && rename(id, true)}>
         {data.collapsed && (
           <button className="fnode-open nodrag" onClick={() => setLook(new Set([id]), { collapsed: undefined })} title={tr('Expand')} aria-label={tr('Expand {0}', data.title ?? title(def))}>
             <CaretRight size={12} weight="bold" aria-hidden="true" />
@@ -388,6 +400,11 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
         {data.mode === 4 && <small className="fnode-mode" title={tr('Skipped: the input passes straight to the output. Ctrl+B turns it back on.')}>{tr('Skipped')}</small>}
         {data.mode === 2 && <small className="fnode-mode" title={tr('Muted: it does not run, nor what needs it. Ctrl+M turns it back on.')}>{tr('Muted')}</small>}
         {data.status === 'running' && <i className="fnode-run" aria-label={tr('Running')} />}
+        {def.sub && (
+          <button className="fnode-open enter nodrag" onClick={() => enter(id)} title={tr('Open subgraph')} aria-label={tr('Open subgraph {0}', data.title ?? title(def))}>
+            <ArrowSquareIn size={16} weight="duotone" aria-hidden="true" />
+          </button>
+        )}
         {!def.virtual && (
           <button className="fnode-play nodrag" onClick={() => runTo(id)} title={tr('Run up to here')} aria-label={tr('Run up to {0}', title(def))}>
             <svg width="12" height="12" viewBox="0 0 20 20" aria-hidden="true">
@@ -413,15 +430,15 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
             {links.map(i => (
               <li key={i.name} className="fnode-port in">
                 <Handle type="target" position={Position.Left} id={`i:${i.name}`} style={{ '--c': color(i.link!) } as CSSProperties} />
-                {label(i.name)}
-                {i.optional && <small>{tr('optional')}</small>}
+                {i.label ?? label(end ? i.name.toLowerCase() : i.name)}
+                {i.optional && !end && <small>{tr('optional')}</small>}
               </li>
             ))}
           </ul>
           <ul>
             {def.outputs.map((o, n) => (
               <li key={n} className="fnode-port out">
-                {TYPE_NAMES[o.type] ? tr(TYPE_NAMES[o.type]) : label(o.name.toLowerCase())}
+                {o.label ?? (TYPE_NAMES[o.type] && !def.sub && !end ? tr(TYPE_NAMES[o.type]) : label(o.name.toLowerCase()))}
                 <Handle type="source" position={Position.Right} id={`o${n}`} style={{ '--c': color(o.type) } as CSSProperties} />
               </li>
             ))}
@@ -436,8 +453,8 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
               <label key={i.name} className="fnode-field" data-kind={i.widget!.upload ?? i.widget!.kind}>
                 {/* Todo campo também aceita ligação (menos os especiais sem ponto), como no ComfyUI. */}
                 {type && <Handle type="target" position={Position.Left} id={`i:${i.name}`} style={{ '--c': color(type) } as CSSProperties} />}
-                <span>{label(i.name)}</span>
-                {connected.has(i.name) ? <em className="fnode-linked">{tr('comes from another node')}</em> : <Widget id={id} input={i} value={data.values[i.name]} random={data.random?.includes(i.name)} />}
+                <span>{i.label ?? label(i.name)}</span>
+                {connected.has(i.name) ? <em className="fnode-linked">{outside.has(i.name) ? tr('set outside the subgraph') : tr('comes from another node')}</em> : <Widget id={id} input={i} value={data.values[i.name]} random={data.random?.includes(i.name)} />}
               </label>
             )
           })}
@@ -514,7 +531,7 @@ const GroupNode = memo(function GroupNode({ id, data, selected }: NodeProps<GNod
 const nodeTypes = { frames: FramesNode, fgroup: GroupNode }
 
 const isFrames = (n: AnyNode): n is FNode => n.type === 'frames'
-const toNodes = (list: FlowNode[]): FNode[] => list.map(n => ({ id: n.id, type: 'frames', position: n.position, data: { type: n.type, values: n.values, ...(n.mode ? { mode: n.mode } : {}), ...(n.io ? { io: n.io } : {}), ...lookOf(n) } }))
+const toNodes = (list: FlowNode[]): FNode[] => list.map(n => ({ id: n.id, type: 'frames', position: n.position, ...(isEnd(n.type) ? { deletable: false } : {}), data: { type: n.type, values: n.values, ...(n.mode ? { mode: n.mode } : {}), ...(n.io ? { io: n.io } : {}), ...lookOf(n) } }))
 const toGroups = (list: FlowGroup[]): GNode[] =>
   // zIndex bem baixo: mesmo selecionado (o React Flow sobe 1000), o grupo fica atrás dos nós.
   list.map(g => ({ id: g.id, type: 'fgroup', position: { x: g.x, y: g.y }, width: g.w, height: g.h, zIndex: -1001, dragHandle: '.fgroup-header', data: { title: g.title, color: g.color } }))
@@ -555,7 +572,57 @@ const canMode = (catalog: Catalog, type: string, mode: 2 | 4) => !catalog[type]?
 /** O fluxo de uma aba; sem nada guardado, o padrão. */
 const loadFlow = (id: string, catalog: Catalog, models: string[]): Doc => {
   const kept = readTab(localStorage, id)
-  return kept ? { ...kept, ...settleNames(kept.nodes.map(n => revive(n, catalog)), kept.edges) } : { ...defaultFlow(catalog, models), name: '', dirty: false }
+  return kept ? { ...kept, ...reviveFlow(kept, catalog) } : { ...defaultFlow(catalog, models), name: '', dirty: false }
+}
+
+/**
+ * O fluxo inteiro com os subgrafos, e onde a pessoa está nele. A tela mostra um plano só (o de `path`: os nós por onde ela entrou), e o
+ * que está na tela é que vale para ele; `flow` guarda o resto. `live` é o que as execuções mostraram, pelo id já aberto ("12:7"), e muda
+ * no lugar: a execução guarda o dela e acerta o fluxo certo em qualquer aba. `views`: a posição da tela em cada plano já visto.
+ */
+type Book = { flow: Flow; path: string[]; live: Map<string, Live>; views: Map<string, { x: number; y: number; zoom: number }> }
+const bookOf = ({ nodes, edges, groups, subs = [] }: Graph & { subs?: Sub[] }): Book => ({ flow: { nodes, edges, groups, subs }, path: [], live: new Map(), views: new Map() })
+const planeNodes = (g: Graph): AnyNode[] => [...toGroups(g.groups), ...toNodes(g.nodes)]
+const catalogIn = (catalog: Catalog, { flow, path }: Book) => withSubs(catalog, flow.subs, subAt(flow, path))
+/** O fluxo inteiro, com o que está na tela no lugar. */
+const wholeOf = ({ nodes, edges, book }: Snapshot): Flow => putAt(book.flow, book.path, { nodes: plainNodes(nodes), edges: plainEdges(edges), groups: plainGroups(nodes) })
+/** O começo do id aberto dos nós deste plano: "" na raiz, "12:" dentro do nó 12. */
+const prefixOf = (path: string[]) => [...path, ''].join(':')
+
+const NOTHING: Live = { status: undefined, error: undefined, images: undefined, texts: undefined, ms: undefined, cached: undefined }
+/** O que um subgrafo mostra: a soma dos nós de dentro e o resultado de "Executar até aqui" nele. */
+function sumLive(live: Map<string, Live>, id: string): Live | undefined {
+  const all = [...live].filter(([k]) => k === id || k.startsWith(`${id}:`)).map(([, v]) => v)
+  const inside = all.filter(v => v !== live.get(id))
+  if (!all.length) return
+  const list = (of: (v: Live) => string[] | undefined) => {
+    const out = all.flatMap(v => of(v) ?? [])
+    return out.length ? out : undefined
+  }
+  const times = inside.flatMap(v => v.ms ?? [])
+  return {
+    status: (['error', 'running', 'done'] as const).find(s => all.some(v => v.status === s)),
+    error: all.find(v => v.status === 'error')?.error,
+    images: list(v => v.images),
+    texts: list(v => v.texts),
+    ms: times.length ? times.reduce((a, b) => a + b, 0) : undefined,
+    cached: (inside.length > 0 && inside.every(v => v.cached)) || undefined,
+  }
+}
+const same = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]))
+/** Os nós com o que as execuções mostraram. Os que não mudam continuam o mesmo objeto e não redesenham. */
+function dress(nodes: AnyNode[], { flow, path, live }: Book): AnyNode[] {
+  const subs = new Set(flow.subs.map(s => s.id))
+  let changed = false
+  const next = nodes.map((n): AnyNode => {
+    if (!isFrames(n)) return n
+    const id = prefixOf(path) + n.id
+    const got: Live = { ...NOTHING, ...(subs.has(n.data.type) ? sumLive(live, id) : live.get(id)) }
+    if ((Object.keys(NOTHING) as (keyof Live)[]).every(k => same(got[k], n.data[k]))) return n
+    changed = true
+    return { ...n, data: { ...n.data, ...got } }
+  })
+  return changed ? next : nodes
 }
 const newId = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
@@ -733,10 +800,10 @@ function ZoomControls() {
   )
 }
 const minimapColor = (n: Node) => (n.type === 'fgroup' ? 'rgb(255 255 255 / 0.04)' : n.selected ? '#ff6a1a' : '#6a6a74')
-type Snapshot = { nodes: AnyNode[]; edges: Edge[] }
+type Snapshot = { nodes: AnyNode[]; edges: Edge[]; book: Book }
 type Need = { list: ModelRef[]; files: { name: string; size: number | null }[]; manual: string[]; got?: string; error?: string } | null
 /** Uma aba que não está à vista: fica como estava, com os resultados, o desfazer e a posição da tela. */
-type Parked = Snapshot & { name: string; dirty: boolean; past: Snapshot[]; future: Snapshot[]; gen: number; view?: { x: number; y: number; zoom: number }; need: Need; needs: ExtensionInfo[] }
+type Parked = Snapshot & { name: string; dirty: boolean; past: Snapshot[]; future: Snapshot[]; view?: { x: number; y: number; zoom: number }; need: Need; needs: ExtensionInfo[] }
 
 // Nó de saída temporário para "Executar até aqui" num nó que não é de saída.
 const UNTIL = 'frames_ate_aqui'
@@ -757,16 +824,19 @@ function fitBar(bar: HTMLDivElement) {
   return () => eye.disconnect()
 }
 
-function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExtension }: EditorProps) {
+function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNeedExtension }: EditorProps) {
   const opened = useMemo(() => readTabs(localStorage), [])
-  const initial = useMemo(() => loadFlow(opened.active, catalog, models), [opened, catalog, models])
+  const initial = useMemo(() => loadFlow(opened.active, base, models), [opened, base, models])
   const [tabs, setTabs] = useState(opened.tabs)
   const [tab, setTab] = useState(opened.active)
   const [dirty, setDirty] = useState(!!initial.dirty)
   const parked = useRef(new Map<string, Parked>())
   const [menu, setMenu] = useState<{ x: number; y: number; clientX: number; clientY: number; on: 'nodes' | 'pane' } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
-  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([...toGroups(initial.groups), ...toNodes(initial.nodes)])
+  const [book, setBook] = useState(() => bookOf(initial))
+  // Com os subgrafos do fluxo como nós, e as bordas do que está aberto.
+  const catalog = useMemo(() => catalogIn(base, book), [base, book])
+  const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>(planeNodes(initial))
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(styled(catalog, toNodes(initial.nodes), initial.edges))
   const [name, setName] = useState(initial.name)
   const [palette, setPalette] = useState<{ x: number; y: number; loose?: Loose } | null>(null)
@@ -784,8 +854,9 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   const wrap = useRef<HTMLDivElement>(null)
 
   // Estado atual sempre à mão para atalhos e desfazer, sem recriar funções a cada mudança.
-  const now = useRef({ nodes, edges })
-  now.current = { nodes, edges }
+  const now = useRef<Snapshot>({ nodes, edges, book })
+  now.current = { nodes, edges, book }
+  useLayoutEffect(() => setNodes(list => dress(list, book)), [book, setNodes])
 
   // Enquadra só quando os nós esperados já existem no React Flow e foram medidos (antes disso não têm largura).
   const fitWhenMeasured = (ids: string[], tries = 0) => {
@@ -798,14 +869,14 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
 
   // Guarda o fluxo a cada mudança (posições, valores, ligações, grupos e nome).
   useEffect(() => {
-    const t = setTimeout(() => keep(tab, { name, dirty, nodes, edges }), 400)
+    const t = setTimeout(() => keep(tab, { name, dirty, nodes, edges, book }), 400)
     return () => clearTimeout(t)
-  }, [nodes, edges, name, dirty, tab]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [nodes, edges, book, name, dirty, tab]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => writeTabs(localStorage, tabs.map(t => t.id), tab), [tabs, tab])
   const full = useRef(false)
   /** Guarda uma aba no navegador; se não couber, avisa uma vez. */
   const keep = (id: string, d: Snapshot & { name: string; dirty: boolean }) => {
-    const ok = writeTab(localStorage, id, { name: d.name, dirty: d.dirty, nodes: plainNodes(d.nodes), edges: plainEdges(d.edges), groups: plainGroups(d.nodes) })
+    const ok = writeTab(localStorage, id, { name: d.name, dirty: d.dirty, ...wholeOf(d) })
     if (!ok && !full.current) setNote({ kind: 'error', text: tr('There is no room to keep this workflow for next time. Save it to a file, or close some tabs.') })
     full.current = !ok
   }
@@ -830,16 +901,11 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     const snap = from.current.pop()
     if (!snap) return
     to.current.push(now.current)
-    // Desfazer mexe na edição, não no que a execução mostrou: status, imagens e tempos ficam como estão.
-    const live = new Map(now.current.nodes.map(n => [n.id, n]))
-    setNodes(
-      snap.nodes.map(n => {
-        const cur = live.get(n.id)
-        if (!isFrames(n) || !cur || !isFrames(cur)) return n
-        const { status, error, images, texts, ms, cached } = cur.data
-        return { ...n, data: { ...n.data, status, error, images, texts, ms, cached } }
-      }),
-    )
+    // Desfazer mexe na edição, não no que a execução mostrou: status, imagens e tempos ficam como estão (`dress`).
+    setBook(snap.book)
+    setNodes(dress(snap.nodes, snap.book))
+    // O que volta pode estar noutro plano: a tela vai junto.
+    if (prefixOf(snap.book.path) !== prefixOf(book.path)) fitWhenMeasured(snap.nodes.map(n => n.id))
     setEdges(snap.edges)
     setDirty(true)
     lastCommit.current = { at: 0, key: '' }
@@ -899,6 +965,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
         setNodes(list => list.map(n => (n.id === id && n.type === 'fgroup' ? { ...n, data: { ...n.data, ...patch } } : n)))
       },
       runTo: (id: string) => runRef.current(id),
+      enter: (id: string) => goRef.current([...now.current.book.path, id]),
       setLook: (ids: Set<string>, patch: Partial<Look>) => {
         commit()
         setNodes(list => list.map(n => (ids.has(n.id) && isFrames(n) ? { ...n, data: { ...n.data, ...patch } } : n)))
@@ -976,13 +1043,14 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   }
 
   // Copiar, recortar, colar e duplicar (área de transferência do próprio editor; leva as ligações entre os nós copiados).
-  const clip = useRef<Snapshot | null>(null)
+  const clip = useRef<{ nodes: AnyNode[]; edges: Edge[]; subs: Sub[] } | null>(null)
+  const realPicked = () => now.current.nodes.filter(n => n.selected && !isEnd(n.id))
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const copy = () => {
-    const picked = now.current.nodes.filter(n => n.selected)
+    const picked = realPicked()
     if (!picked.length) return false
     const ids = new Set(picked.map(n => n.id))
-    clip.current = { nodes: picked, edges: now.current.edges.filter(e => ids.has(e.source) && ids.has(e.target)) }
+    clip.current = { nodes: picked, edges: now.current.edges.filter(e => ids.has(e.source) && ids.has(e.target)), subs: usedSubs(plainNodes(picked), wholeOf(now.current).subs) }
     return true
   }
   const paste = (offset?: { x: number; y: number }) => {
@@ -995,12 +1063,14 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     const at = offset ? { x: minX + offset.x, y: minY + offset.y } : pointer.current ? flow.screenToFlowPosition(pointer.current) : { x: minX + 40, y: minY + 40 }
     const tag = Date.now().toString(36)
     const rename = new Map(c.nodes.map((n, i) => [n.id, `${n.type === 'fgroup' ? 'g' : 'n'}${tag}${i}`]))
+    const { subs, typeOf } = copySubs(plainNodes(c.nodes), c.subs, () => crypto.randomUUID())
+    if (subs.length) setBook(b => ({ ...b, flow: { ...b.flow, subs: [...b.flow.subs, ...subs] } }))
     const fresh = c.nodes.map(n => ({
       ...n,
       id: rename.get(n.id)!,
       position: { x: n.position.x - minX + at.x, y: n.position.y - minY + at.y },
       selected: true,
-      ...(isFrames(n) ? { data: { ...n.data, status: undefined, error: undefined, images: undefined, texts: undefined, ms: undefined, cached: undefined } } : {}),
+      ...(isFrames(n) ? { data: { ...n.data, ...NOTHING, type: typeOf(n.data.type) } } : {}),
     })) as AnyNode[]
     const links = c.edges.map(e => {
       const source = rename.get(e.source)!
@@ -1012,7 +1082,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     setEdges(list => [...list, ...links])
   }
   const removeSelected = () => {
-    const gone = new Set(now.current.nodes.filter(n => n.selected).map(n => n.id))
+    const gone = new Set(realPicked().map(n => n.id))
     if (!gone.size) return
     commit()
     setNodes(list => list.filter(n => !gone.has(n.id)))
@@ -1056,30 +1126,55 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     patchNodes(n => (ids.has(n.id) ? { mode: off ? undefined : mode } : null))
   }
 
-  // Cada fluxo aberto ganha um número: resultados de execuções de um fluxo anterior não caem nos nós deste.
-  const generation = useRef(0)
-  const lastGeneration = useRef(0)
-  const runGeneration = useRef(new Map<string, number>())
-  const show = (graph: { nodes: FlowNode[]; edges: FlowEdge[]; groups: FlowGroup[] }, flowName: string) => {
+  /** Põe este fluxo no lugar do que está na tela. */
+  const show = (d: Doc) => {
     commit()
-    generation.current = ++lastGeneration.current
-    const next = [...toGroups(graph.groups), ...toNodes(graph.nodes)]
-    setNodes(next)
-    setEdges(styled(catalog, next, graph.edges))
-    setName(flowName)
-    fitWhenMeasured(next.map(n => n.id))
+    const next = bookOf(d)
+    const list = planeNodes(d)
+    setBook(next)
+    setNodes(list)
+    setEdges(styled(catalogIn(base, next), list, d.edges))
+    setName(d.name)
+    fitWhenMeasured(list.map(n => n.id))
+    return next
   }
+
+  /** Vai a um plano do fluxo: entra num subgrafo ou volta. Não é mudança: não entra no desfazer nem conta como não salvo. */
+  const goTo = (path: string[]) => {
+    book.views.set(prefixOf(book.path), flow.getViewport())
+    const whole = wholeOf(now.current)
+    const inside = subAt(whole, path)
+    if (path.length && !inside) return
+    const next = { ...book, flow: whole, path }
+    // De volta, o subgrafo de onde a pessoa saiu fica selecionado.
+    const list = planeNodes(inside ?? whole).map(n => (n.id === book.path[path.length] ? { ...n, selected: true } : n))
+    setBook(next)
+    setNodes(list)
+    setEdges(styled(catalogIn(base, next), list, (inside ?? whole).edges))
+    setMenu(null)
+    setPalette(null)
+    const view = book.views.get(prefixOf(path))
+    if (view) void flow.setViewport(view)
+    else fitWhenMeasured(list.map(n => n.id))
+  }
+  const goRef = useRef(goTo)
+  goRef.current = goTo
+  /** Os nomes dos subgrafos por onde a pessoa entrou. */
+  const crumbs = book.path.map((id, k) => {
+    const host = (subAt(book.flow, book.path.slice(0, k)) ?? book.flow).nodes.find(n => n.id === id)
+    return host?.title ?? book.flow.subs.find(s => s.id === host?.type)?.name ?? ''
+  })
 
   // Abas de fluxo. A que sai da vista fica em `parked` e segue recebendo os resultados do que ela pôs para rodar.
   const park = () => {
-    const { nodes, edges } = now.current
-    parked.current.set(tab, { nodes, edges, name, dirty, past: past.current, future: future.current, gen: generation.current, view: flow.getViewport(), need, needs })
-    keep(tab, { name, dirty, nodes, edges })
+    parked.current.set(tab, { ...now.current, name, dirty, past: past.current, future: future.current, view: flow.getViewport(), need, needs })
+    keep(tab, { name, dirty, ...now.current })
     setTabs(list => list.map(t => (t.id === tab ? { ...t, name, dirty } : t)))
   }
   const bring = (id: string, p: Parked) => {
     parked.current.delete(id)
     setTab(id)
+    setBook(p.book)
     setNodes(p.nodes)
     setEdges(p.edges)
     setName(p.name)
@@ -1087,7 +1182,6 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     past.current = p.past
     future.current = p.future
     lastCommit.current = { at: 0, key: '' }
-    generation.current = p.gen
     setNeed(p.need)
     setNeeds(p.needs)
     setNote(null)
@@ -1096,10 +1190,11 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     else fitWhenMeasured(p.nodes.map(n => n.id))
   }
   const fresh = (d: Doc): Parked => {
-    const list = [...toGroups(d.groups), ...toNodes(d.nodes)]
-    return { nodes: list, edges: styled(catalog, list, d.edges), name: d.name, dirty: !!d.dirty, past: [], future: [], gen: ++lastGeneration.current, need: null, needs: [] }
+    const list = planeNodes(d)
+    const book = bookOf(d)
+    return { nodes: list, edges: styled(catalogIn(base, book), list, d.edges), book, name: d.name, dirty: !!d.dirty, past: [], future: [], need: null, needs: [] }
   }
-  const tabFlow = (id: string) => parked.current.get(id) ?? fresh(loadFlow(id, catalog, models))
+  const tabFlow = (id: string) => parked.current.get(id) ?? fresh(loadFlow(id, base, models))
   const switchTab = (id: string) => {
     if (id === tab) return
     park()
@@ -1109,11 +1204,13 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     park()
     const id = newId()
     setTabs(list => [...list, { id, name: d.name, dirty: false }])
-    bring(id, fresh(d))
+    const p = fresh(d)
+    bring(id, p)
+    return p.book
   }
   const newTab = () => {
     if (tabs.length >= MAX_TABS) return setNote({ kind: 'error', text: tr('You have {0} workflows open, the most there can be. Close one first.', String(MAX_TABS)) })
-    addTab({ ...defaultFlow(catalog, models), name: '' })
+    addTab({ ...defaultFlow(base, models), name: '' })
   }
   const closeTab = async (id: string) => {
     const t = id === tab ? { name, dirty } : tabs.find(x => x.id === id)
@@ -1140,21 +1237,20 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   }
   const closeRef = useRef(closeNow)
   closeRef.current = closeNow
-  /** Muda nós do fluxo que tem este número, esteja ele à vista ou noutra aba. */
-  const patchIn = (gen: number, fn: (n: FNode) => Partial<FData> | null) => {
-    if (gen === generation.current) return patchNodes(fn)
-    for (const p of parked.current.values())
-      if (p.gen === gen)
-        p.nodes = p.nodes.map(n => {
-          const patch = isFrames(n) ? fn(n) : null
-          return patch ? ({ ...n, data: { ...n.data, ...patch } } as AnyNode) : n
-        })
-  }
-  const patchInRef = useRef(patchIn)
-  patchInRef.current = patchIn
+  /** Muda o que as execuções mostram destes nós (e dos que já mostram algo), esteja o fluxo à vista, noutra aba ou noutro plano. */
+  const patchLive = useCallback(
+    (live: Map<string, Live>, ids: string[], fn: (id: string, l: Live) => Live | null) => {
+      for (const id of new Set([...live.keys(), ...ids])) {
+        const patch = fn(id, live.get(id) ?? {})
+        if (patch) live.set(id, { ...live.get(id), ...patch })
+      }
+      if (live === now.current.book.live) setNodes(list => dress(list, now.current.book))
+    },
+    [setNodes],
+  )
 
   const resetFlow = () => {
-    show(defaultFlow(catalog, models), '')
+    show({ ...defaultFlow(base, models), name: '' })
     setNote(null)
     setNeeds([])
     setNeed(null)
@@ -1163,25 +1259,24 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   // Abre um fluxo já lido (arquivo, imagem ou fluxo pronto da galeria).
   const openJson = (flowName: string, json: unknown) => {
     try {
-      const got: Imported = importFlow(json, catalog)
+      const got: Imported = importFlow(json, base, { folded: true })
+      const doc = { nodes: got.nodes, edges: got.edges, groups: got.groups, subs: got.subs, name: flowName }
       // Fluxo aberto entra numa aba nova. Na aba em que ninguém mexeu, ou sem lugar para mais uma, entra nesta (e dá para desfazer).
       const untouched = !dirty && !name && !past.current.length
-      if (untouched || tabs.length >= MAX_TABS) {
-        show(got, flowName)
-        setDirty(false)
-      } else addTab({ nodes: got.nodes, edges: got.edges, groups: got.groups, name: flowName })
-      const missing = [...new Set(got.nodes.map(n => n.type).filter(t => !(t in catalog)))]
+      const here = untouched || tabs.length >= MAX_TABS
+      const { live } = here ? show(doc) : addTab(doc)
+      if (here) setDirty(false)
+      const missing = missingTypes(got, base)
       setNeeds([])
       if (missing.length) window.api.extensionsFor(missing).then(setNeeds).catch(() => {})
       // O .json do ComfyUI traz o endereço de cada modelo nos nós: o que falta no PC pode ser baixado daqui.
       setNeed(null)
       const list = got.kind === 'comfy' ? (templateModels(json) as ModelRef[]) : []
       // A conferência leva segundos (pergunta o tamanho ao servidor): se outro fluxo abriu nesse meio-tempo, a resposta é descartada.
-      const gen = generation.current
       if (list.length)
         window.api
           .flowModels(list)
-          .then(r => gen === generation.current && setNeed(r.files.length || r.manual.length ? { list, files: r.files, manual: r.manual } : null))
+          .then(r => live === now.current.book.live && setNeed(r.files.length || r.manual.length ? { list, files: r.files, manual: r.manual } : null))
           .catch(() => {})
       // Sem o nome do motor na tela: o formato é dito pelo tipo de arquivo.
       const from = { frames: tr('FramesUI workflow'), comfy: tr('Imported workflow'), 'comfy-api': tr('Imported workflow (API format)') }[got.kind]
@@ -1219,15 +1314,15 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   const saveFile = async (kind: 'frames' | 'comfy' | 'api' = 'frames') => {
     setSaveMenu(false)
     try {
-      const list = plainNodes(nodes)
-      const links = plainEdges(edges)
-      let content: unknown = toFramesFile(name, list, links, plainGroups(nodes))
-      if (kind === 'comfy') content = toWorkflow(list, links, plainGroups(nodes), catalog)
+      const whole = wholeOf(now.current)
+      let content: unknown = toFramesFile(name, whole.nodes, whole.edges, whole.groups, whole.subs)
+      if (kind === 'comfy') content = toWorkflow(whole.nodes, whole.edges, whole.groups, base, whole.subs)
       if (kind === 'api') {
-        const { prompt, errors } = toApi(list, links, catalog)
+        const { nodes, edges } = flatten(whole)
+        const { prompt, errors } = toApi(nodes, edges, base)
         if (Object.keys(errors).length) {
           setNote({ kind: 'error', text: errors[''] ?? tr('Some nodes have missing inputs. They are marked in red.') })
-          patchNodes(n => (errors[n.id] ? { status: 'error', error: errors[n.id] } : null))
+          patchLive(book.live, Object.keys(errors), id => (errors[id] ? { status: 'error', error: errors[id] } : null))
           return
         }
         content = prompt
@@ -1281,21 +1376,22 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     [setNodes],
   )
 
+  /** De que fluxo é cada execução (`live` em Book). */
+  const runLive = useRef(new Map<string, Map<string, Live>>())
   // Andamento das execuções: posição na fila, nó em execução, tempo de cada nó e o que veio reaproveitado.
   useEffect(
     () =>
       window.api.onFlow(ev => {
         // O fluxo pode estar noutra aba, ou já fechado: aí só a fila se atualiza.
         // Começo e andamento de cada execução vão para a fila em runStore (vale mesmo com o editor fechado).
-        const gen = runGeneration.current.get(ev.run)
-        if (ev.type === 'start' || ev.type === 'progress' || gen === undefined) return
-        const patchNodes = (fn: (n: FNode) => Partial<FData> | null) => patchInRef.current(gen, fn)
-        if (ev.type === 'node') patchNodes(n => (n.id === ev.node ? { status: 'running' } : n.data.status === 'running' ? { status: 'done' } : null))
-        else if (ev.type === 'stopped') patchNodes(n => (n.data.status === 'running' ? { status: undefined } : null))
-        else if (ev.type === 'time') patchNodes(n => (n.id === ev.node ? { ms: ev.ms, cached: false } : null))
+        const live = runLive.current.get(ev.run)
+        if (ev.type === 'start' || ev.type === 'progress' || !live) return
+        if (ev.type === 'node') patchLive(live, ev.node ? [ev.node] : [], (id, l) => (id === ev.node ? { status: 'running' } : l.status === 'running' ? { status: 'done' } : null))
+        else if (ev.type === 'stopped') patchLive(live, [], (_, l) => (l.status === 'running' ? { status: undefined } : null))
+        else if (ev.type === 'time') patchLive(live, [ev.node], id => (id === ev.node ? { ms: ev.ms, cached: false } : null))
         else if (ev.type === 'cached') {
           const hit = new Set(ev.nodes)
-          patchNodes(n => (hit.has(n.id) ? { cached: true, ms: undefined, status: 'done' } : null))
+          patchLive(live, ev.nodes, id => (hit.has(id) ? { cached: true, ms: undefined, status: 'done' } : null))
         }
       }),
     [],
@@ -1310,53 +1406,61 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     for (let i = 0; i < repeat; i++) void run(undefined, i > 0)
   }
   async function run(target?: string, again = false) {
-    // Até um nó: o caminho até ele entra no pedido mesmo sem nó de saída nenhum depois dele.
-    const needed = target ? ancestors(target, edges) : null
+    const { path, live } = book
+    const whole = wholeOf(now.current)
+    const picked = target ? nodes.find(n => n.id === target) : undefined
+    const def = picked && isFrames(picked) ? catalog[picked.data.type] : undefined
+    if (target && !def) return
+    const at = prefixOf(path) + target
+    const until = prefixOf(path) + UNTIL
+    // Até um nó que não é de saída: uma saída temporária ligada a ele faz o motor rodar só o caminho até ali.
+    const image = def?.outputs.findIndex(o => o.type === 'IMAGE') ?? -1
+    const probe = !!def?.outputs.length && !def.outputNode
+    const ask = (w: Flow, goals: string[] = []) => {
+      const g = subAt(w, path) ?? w
+      const end = { id: UNTIL, type: image >= 0 ? 'PreviewImage' : 'PreviewAny', position: { x: 0, y: 0 }, values: {} }
+      const link = { id: UNTIL, source: target!, sourceHandle: `o${Math.max(0, image)}`, target: UNTIL, targetHandle: image >= 0 ? 'i:images' : 'i:source' }
+      const { nodes, edges } = flatten(probe ? putAt(w, path, { ...g, nodes: [...g.nodes, end], edges: [...g.edges, link] }) : w)
+      return { nodes, ...toPrompt(nodes, edges, base, goals) }
+    }
+    // Onde a execução termina. Num subgrafo, também nas saídas que ele tem dentro.
+    let goals: string[] | undefined
+    let needed: Set<string> | null = null
+    if (target) {
+      const first = ask(whole, [at])
+      goals = [...(probe ? [until] : []), ...(def!.sub ? first.nodes.filter(n => n.id.startsWith(`${at}:`) && base[n.type]?.outputNode).map(n => n.id) : def!.outputNode ? [at] : [])].filter(g => g in first.prompt)
+      if ((picked as FNode).data.mode || !goals.length) {
+        setNote({ kind: 'error', text: tr('This node is skipped or muted, so it does not run.') })
+        return
+      }
+      needed = upstream(goals, first.prompt)
+    }
     // Seed nova em cada execução, nos campos marcados.
     // Da segunda vez em diante, sem nenhum marcado, todas mudam: com a mesma seed, o motor devolveria o mesmo resultado.
-    const seeds = freshSeeds(plainNodes(nodes), catalog, needed, Math.random, again)
-    const list = plainNodes(nodes).map(n => (seeds.has(n.id) ? { ...n, values: { ...n.values, ...seeds.get(n.id) } } : n))
-    const { prompt, errors } = toPrompt(list, plainEdges(edges), catalog, target ? [target] : [])
+    const seeded = reseed(whole, catalog, needed, again)
+    const { prompt, errors } = ask(seeded, goals)
     // Até um nó: só importam os erros do que esse nó precisa.
     const relevant = Object.fromEntries(Object.entries(errors).filter(([id]) => !needed || needed.has(id)))
-    patchNodes(n => (relevant[n.id] ? { status: 'error', error: relevant[n.id] } : n.data.status === 'error' ? { status: undefined, error: undefined } : null))
+    patchLive(live, Object.keys(relevant), (id, l) => (relevant[id] ? { status: 'error', error: relevant[id] } : l.status === 'error' ? { status: undefined, error: undefined } : null))
     if (Object.keys(relevant).length) {
       setNote({ kind: 'error', text: relevant[''] ?? tr('Some nodes have missing inputs. They are marked in red.') })
       return
     }
-    const picked = target ? nodes.find(n => n.id === target) : undefined
-    if (picked && isFrames(picked) && picked.data.mode) {
-      setNote({ kind: 'error', text: tr('This node is skipped or muted, so it does not run.') })
-      return
-    }
     // Só com o pedido aceito: o que não roda não troca a seed que a pessoa fixou.
-    if (seeds.size) patchNodes(n => (seeds.has(n.id) ? { values: { ...n.data.values, ...seeds.get(n.id) } } : null))
-    let request: Record<string, unknown> = prompt
-    let targets: string[] | undefined
+    if (seeded !== whole) {
+      setBook({ ...book, flow: seeded })
+      const values = new Map((subAt(seeded, path) ?? seeded).nodes.map(n => [n.id, n.values]))
+      patchNodes(n => (values.has(n.id) && values.get(n.id) !== n.data.values ? { values: values.get(n.id) } : null))
+    }
+    const request: Record<string, unknown> = needed ? Object.fromEntries(Object.entries(prompt).filter(([id]) => needed.has(id))) : prompt
     // Na fila, o começo do texto do fluxo diz mais que o nome ("Sem título").
     const text = Object.values(prompt)
       .flatMap(n => Object.entries((n as { inputs: Record<string, unknown> }).inputs))
       .find(([k, v]) => (k === 'text' || k === 'prompt') && typeof v === 'string' && v.trim().length > 2)?.[1] as string | undefined
     let label = text ? text.trim().replace(/\s+/g, ' ').slice(0, 80) : name || tr('Untitled')
-    if (target) {
-      const node = nodes.find(n => n.id === target)
-      const def = node && isFrames(node) ? catalog[node.data.type] : undefined
-      if (!def) return
-      label = tr('Up to {0} · {1}', title(def), label)
-      const only = Object.fromEntries(Object.entries(prompt).filter(([id]) => needed!.has(id)))
-      if (def.outputNode) {
-        request = only
-        targets = [target]
-      } else {
-        // Nó que não é de saída: uma saída temporária ligada a ele faz o motor rodar só o caminho até ali.
-        const image = def.outputs.findIndex(o => o.type === 'IMAGE')
-        request = { ...only, [UNTIL]: image >= 0 ? { class_type: 'PreviewImage', inputs: { images: [target, image] } } : { class_type: 'PreviewAny', inputs: { source: [target, 0] } } }
-        targets = [UNTIL]
-      }
-    }
+    if (def) label = tr('Up to {0} · {1}', title(def), label)
     const id = `r${Date.now().toString(36)}${++counter.current}`
-    const gen = generation.current
-    runGeneration.current.set(id, gen)
+    runLive.current.set(id, live)
     // Ordem de chegada; das terminadas, só as 2 últimas continuam na lista.
     setRuns(list => {
       const keep = new Set(list.filter(r => r.state !== 'waiting' && r.state !== 'running').slice(-2).map(r => r.id))
@@ -1365,23 +1469,31 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     setNote(null)
     const finish = (patch: Partial<Run>) => setRuns(list => list.map(r => (r.id === id ? { ...r, ...patch, progress: undefined } : r)))
     try {
-      const res = await window.api.runFlow(request, { run: id, targets })
-      const here = gen === generation.current
+      const res = await window.api.runFlow(request, { run: id, targets: goals })
+      const here = live === now.current.book.live
       if (!res.ok) {
         const canceled = res.message === tr('Generation canceled.')
         finish({ state: canceled ? 'canceled' : 'error', text: canceled ? tr('Canceled') : res.message })
         if (!canceled) {
-          patchInRef.current(gen, n => (res.nodeErrors[n.id] ? { status: 'error', error: res.nodeErrors[n.id] } : null))
+          patchLive(live, Object.keys(res.nodeErrors), n => (res.nodeErrors[n] ? { status: 'error', error: res.nodeErrors[n] } : null))
           if (here) setNote({ kind: 'error', text: res.message })
         }
         return
       }
       const byNode: Record<string, string[]> = {}
-      for (const r of res.results) (byNode[r.node === UNTIL ? target! : r.node] ??= []).push(r.src)
+      for (const r of res.results) (byNode[r.node === until ? at : r.node] ??= []).push(r.src)
       const refused = Object.keys(res.nodeErrors).length > 0
-      patchInRef.current(gen, n => (res.nodeErrors[n.id] ? { status: 'error', error: res.nodeErrors[n.id] } : null))
       if (refused && here) setNote({ kind: 'error', text: tr('The engine refused some nodes and ran the rest. They are marked in red.') })
-      patchInRef.current(gen, n => (!res.nodeErrors[n.id] && (n.id in request || byNode[n.id]) ? { status: n.id in request && (!refused || n.data.status === 'running') ? 'done' : n.data.status, images: byNode[n.id] ?? n.data.images, texts: res.texts[n.id === target && UNTIL in request ? UNTIL : n.id] } : null)) // texto: só o desta execução
+      // O que "Executar até aqui" mostrou num subgrafo sai quando ele roda de novo; a saída temporária não é nó de ninguém.
+      const ran = Object.keys(request)
+      for (const k of live.keys()) if (k === until || ran.some(r => r.startsWith(`${k}:`))) live.delete(k)
+      patchLive(live, [...ran.filter(r => r !== until), ...Object.keys(byNode), ...Object.keys(res.nodeErrors), ...(target ? [at] : [])], (n, l) => {
+        if (n in res.nodeErrors) return { status: 'error', error: res.nodeErrors[n] }
+        const images = byNode[n] ?? l.images
+        const texts = res.texts[n === at && probe ? until : n] // texto: só o desta execução
+        if (n in request || byNode[n]) return { status: n in request && (!refused || l.status === 'running') ? 'done' : l.status, images, texts }
+        return target && n === at ? { images, texts } : null
+      })
       // Só imagem vira miniatura (prévias chegam como data:image; áudio, 3D e vídeo ficam sem).
       const thumb = res.results.find(r => /^data:image\/|\.(png|jpe?g|webp|gif)$/i.test(r.src))?.src
       finish({ state: 'done', thumb, text: [tr('Done in {0}s', res.seconds), res.saved.length && tr('{0} in the history', res.saved.length)].filter(Boolean).join(' · ') })
@@ -1389,7 +1501,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     } catch (err) {
       finish({ state: 'error', text: message(err) })
     } finally {
-      runGeneration.current.delete(id)
+      runLive.current.delete(id)
     }
   }
   const runRef = useRef(run)
@@ -1399,7 +1511,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   const selectAll = () => setNodes(list => list.map(n => (n.selected ? n : { ...n, selected: true })))
 
   /** Os selecionados que têm nome, cor e recolher (notas e reroutes não). */
-  const realSelected = () => now.current.nodes.filter((n): n is FNode => !!n.selected && isFrames(n) && n.data.type !== 'Reroute' && !(catalog[n.data.type]?.virtual && !catalog[n.data.type].outputs.length))
+  const realSelected = () => now.current.nodes.filter((n): n is FNode => !!n.selected && isFrames(n) && n.data.type !== 'Reroute' && !isEnd(n.data.type) && !isNote(catalog[n.data.type]))
   const toggleCollapse = () => {
     const real = realSelected()
     if (real.length) ctx.setLook(new Set(real.map(n => n.id)), { collapsed: real.every(n => n.data.collapsed) ? undefined : true })
@@ -1413,7 +1525,9 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
   }
   const menuItems = (): MenuItem[] => {
     const at = { x: menu!.clientX, y: menu!.clientY }
-    if (menu!.on === 'pane')
+    const picked = nodes.filter(n => n.selected && !isEnd(n.id))
+    // As bordas de um subgrafo não têm ações próprias.
+    if (menu!.on === 'pane' || !picked.length)
       return [
         { label: tr('Add node'), keys: '/', run: () => openPalette(at.x, at.y) },
         ...(clip.current ? [{ label: tr('Paste'), keys: 'Ctrl+V', run: () => ((pointer.current = at), paste()) }] : []),
@@ -1422,7 +1536,6 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
         { label: tr('New workflow'), run: newTab },
         { label: tr('Fit to screen'), run: () => void frame(START_WIDE, 400) },
       ]
-    const picked = nodes.filter(n => n.selected)
     const real = realSelected()
     const all = (is: (n: FNode) => boolean) => real.length > 0 && real.every(is)
     const move = (how: 'left' | 'top' | 'row' | 'column') => () => {
@@ -1434,6 +1547,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
     const items: MenuItem[] = []
     // Set, Get e Primeiro disponível não vão ao motor: não rodam sozinhos.
     const runs = real.some(n => !catalog[n.data.type]?.virtual)
+    if (one && catalog[one.data.type]?.sub) items.push({ label: tr('Open subgraph'), run: () => ctx.enter(one.id) })
     if (one) items.push(...(runs ? [{ label: tr('Run up to here'), run: () => void run(one.id) }] : []), { label: tr('Rename'), run: () => ctx.rename(one.id, true) })
     if (real.length)
       items.push(
@@ -1487,6 +1601,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
       else if (mod && k === 'm') toggleMode(2)
       else if (e.altKey && k === 'c') toggleCollapse()
       else if (e.key === '/') openPalette()
+      else if (e.key === 'Escape' && book.path.length && !e.defaultPrevented && !saveMenu) goTo(book.path.slice(0, -1))
       else return
       e.preventDefault()
     }
@@ -1550,6 +1665,7 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
           onNodeDragStart={onNodeDragStart}
           onNodeDrag={onNodeDrag}
           onEdgeDoubleClick={rerouteEdge}
+          onNodeDoubleClick={(e, n) => isFrames(n) && catalog[n.data.type]?.sub && !(e.target as Element).closest('input, textarea, select, button, audio, video, pre') && goTo([...book.path, n.id])}
           onNodeContextMenu={(e, n) => openMenu(e, 'nodes', n)}
           onSelectionContextMenu={e => openMenu(e, 'nodes')}
           onPaneContextMenu={e => openMenu(e, 'pane')}
@@ -1618,6 +1734,24 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
             <span className="lbl">{tr('Default workflow')}</span>
           </button>
         </div>
+
+        {book.path.length > 0 && (
+          <nav className="flow-crumbs" aria-label={tr('Where you are in the workflow')}>
+            <button className="btn icon" onClick={() => goTo(book.path.slice(0, -1))} title={tr('Back (Esc)')} aria-label={tr('Back')}>
+              <Icon of={ArrowLeft} />
+            </button>
+            <ol>
+              {[name || tr('Untitled'), ...crumbs].map((c, k) => (
+                <li key={k}>
+                  {k > 0 && <CaretRight size={11} weight="bold" aria-hidden="true" />}
+                  <button onClick={() => k < book.path.length && goTo(book.path.slice(0, k))} aria-current={k === book.path.length ? 'location' : undefined} title={c}>
+                    {c}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </nav>
+        )}
 
         <div className="flow-bar right">
           {active.length > 0 && (
@@ -1725,19 +1859,17 @@ function Editor({ catalog, models, onSaved, incoming, onIncomingDone, onNeedExte
         )}
 
         {menu && <FlowMenu x={menu.x} y={menu.y} items={menuItems()} onColor={c => ctx.setLook(new Set(realSelected().map(n => n.id)), { color: c })} onClose={closeMenu} />}
-        {palette && <Palette catalog={catalog} loose={palette.loose} onPick={addNode} onClose={() => setPalette(null)} />}
+        {palette && <Palette catalog={base} loose={palette.loose} onPick={addNode} onClose={() => setPalette(null)} />}
       </div>
     </Ctx.Provider>
   )
 }
 
-/** Tudo o que um nó precisa para rodar: ele e os nós que alimentam suas entradas, subindo pelas ligações. */
-function ancestors(id: string, edges: Edge[]) {
-  const into = new Map<string, string[]>()
-  for (const e of edges) into.set(e.target, [...(into.get(e.target) ?? []), e.source])
-  const seen = new Set<string>([id])
-  const queue = [id]
-  while (queue.length) for (const src of into.get(queue.pop()!) ?? []) if (!seen.has(src)) seen.add(src), queue.push(src)
+/** Tudo o que estes nós precisam para rodar, eles juntos: sobe pelas ligações do pedido, já sem reroutes, Set e Get. */
+function upstream(goals: string[], prompt: Record<string, { inputs: Record<string, unknown> }>) {
+  const seen = new Set(goals)
+  // O conjunto cresce enquanto é percorrido.
+  for (const id of seen) for (const v of Object.values(prompt[id]?.inputs ?? {})) if (Array.isArray(v) && v.length === 2 && typeof v[0] === 'string') seen.add(v[0])
   return seen
 }
 

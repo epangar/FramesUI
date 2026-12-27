@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { asMeasured } from '../src/engine/image.mjs'
+import { toWorkflow } from '../src/renderer/flow/export.mjs'
+import { parseCatalog, toPrompt } from '../src/renderer/flow/graph.mjs'
+import { flatten, importFlow, missingTypes, reviveFlow, toFramesFile } from '../src/renderer/flow/import.mjs'
+import { copySubs, IN, OUT, putAt, reseed, subAt, usedSubs, withSubs } from '../src/renderer/flow/subgraph.mjs'
+
+const catalog = parseCatalog(JSON.parse(readFileSync(new URL('./fixtures/catalog.json', import.meta.url), 'utf8')))
+const json = x => JSON.parse(JSON.stringify(x))
+const link = (id, origin_id, origin_slot, target_id, target_slot, type) => ({ id, origin_id, origin_slot, target_id, target_slot, type })
+const image = links => [{ name: 'IMAGE', type: 'IMAGE', links }]
+const field = (name, l) => ({ name, type: 'INT', widget: { name }, link: l })
+
+/** Um subgrafo com outro dentro: a largura e a cor são campos do nó de fora, com valor próprio, e a imagem sai invertida. */
+const doc = (host = {}) => ({
+  nodes: [
+    { id: 1, type: 'quadro', pos: [0, 0], mode: 0, inputs: [{ ...field('width', null), label: 'Largura' }, field('color', null)], outputs: image([1]), widgets_values: [160, 255], widgets_values_named: { width: 160, color: 255 }, ...host },
+    { id: 2, type: 'SaveImage', pos: [400, 0], mode: 0, inputs: [{ name: 'images', type: 'IMAGE', link: 1 }], widgets_values: ['Frames'] },
+  ],
+  links: [[1, 1, 0, 2, 0, 'IMAGE']],
+  definitions: {
+    subgraphs: [
+      { id: 'inverte', name: 'Inverte', inputs: [{ name: 'image', type: 'IMAGE' }], outputs: [{ name: 'IMAGE', type: 'IMAGE' }], nodes: [{ id: 20, type: 'ImageInvert', pos: [0, 0], inputs: [{ name: 'image', type: 'IMAGE', link: 1 }], outputs: image([2]) }], links: [link(1, -10, 0, 20, 0, 'IMAGE'), link(2, 20, 0, -20, 0, 'IMAGE')] },
+      {
+        id: 'quadro', name: 'Quadro', inputs: [{ name: 'width', type: 'INT', label: 'Largura' }, { name: 'color', type: 'INT' }], outputs: [{ name: 'IMAGE', type: 'IMAGE' }],
+        nodes: [
+          { id: 10, type: 'EmptyImage', pos: [0, 0], inputs: [field('width', 1), field('color', 2)], outputs: image([3]), widgets_values: [64, 96, 1, 0] },
+          { id: 11, type: 'inverte', pos: [400, 0], inputs: [{ name: 'image', type: 'IMAGE', link: 3 }], outputs: image([4]) },
+        ],
+        links: [link(1, -10, 0, 10, 0, 'INT'), link(2, -10, 1, 10, 1, 'INT'), link(3, 10, 0, 11, 0, 'IMAGE'), link(4, 11, 0, -20, 0, 'IMAGE')],
+      },
+    ],
+  },
+})
+const folded = (file = doc()) => importFlow(file, catalog, { folded: true })
+const ask = flow => {
+  const { nodes, edges } = flatten(flow)
+  return toPrompt(nodes, edges, catalog)
+}
+const WANT = {
+  2: { class_type: 'SaveImage', inputs: { images: ['1:11:20', 0], filename_prefix: 'Frames' } },
+  '1:11:20': { class_type: 'ImageInvert', inputs: { image: ['1:10', 0] } },
+  '1:10': { class_type: 'EmptyImage', inputs: { width: 160, height: 96, batch_size: 1, color: 255 } },
+}
+
+test('subgrafo dobrado: um nó só, com os campos de dentro, e o valor dele vence o de dentro', () => {
+  const flow = folded()
+  assert.deepEqual(flow.nodes.map(n => n.type), ['quadro', 'SaveImage'])
+  const def = withSubs(catalog, flow.subs).quadro
+  assert.equal(def.title, 'Quadro')
+  assert.deepEqual(def.inputs.map(i => [i.name, i.label, i.widget?.kind, i.widget?.default]), [['width', 'Largura', 'int', 64], ['color', undefined, 'int', 0]])
+  assert.deepEqual(ask(flow), { prompt: WANT, errors: {} })
+  // Quem só quer o que roda recebe os nós de sempre, sem nenhum em cima do outro.
+  const open = importFlow(doc(), catalog)
+  assert.deepEqual(toPrompt(open.nodes, open.edges, catalog), { prompt: WANT, errors: {} })
+  assert.equal(new Set(open.nodes.map(n => `${n.position.x},${n.position.y}`)).size, 3)
+  // Sem valor no nó, vale o de dentro.
+  assert.equal(ask(folded(doc({ widgets_values: [], widgets_values_named: undefined }))).prompt['1:10'].inputs.width, 64)
+})
+
+test('subgrafo pulado passa a entrada adiante, e silenciado não roda', () => {
+  const muted = ask(folded(doc({ mode: 2 })))
+  assert.deepEqual(muted.prompt, {})
+  const skipped = folded()
+  skipped.subs = skipped.subs.map(s => (s.id === 'quadro' ? { ...s, nodes: s.nodes.map(n => (n.id === '11' ? { ...n, mode: 4 } : n)) } : s))
+  assert.deepEqual(ask(skipped).prompt[2].inputs.images, ['1:10', 0])
+})
+
+test('subgrafo continua dobrado no arquivo do FramesUI, no do ComfyUI e na aba guardada', () => {
+  const flow = folded()
+  for (const file of [toFramesFile('x', flow.nodes, flow.edges, flow.groups, flow.subs), toWorkflow(flow.nodes, flow.edges, flow.groups, catalog, flow.subs)]) {
+    const back = folded(json(file))
+    assert.equal(back.nodes.length, 2)
+    assert.equal(back.subs.length, 2)
+    assert.deepEqual(back.warnings, [])
+    const { prompt, errors } = ask(back)
+    assert.deepEqual(errors, {})
+    assert.deepEqual(Object.values(prompt).find(n => n.class_type === 'EmptyImage').inputs, WANT['1:10'].inputs)
+    assert.equal(withSubs(catalog, back.subs)[back.nodes[0].type].inputs[0].label, 'Largura')
+  }
+  const kept = reviveFlow(json(flow), catalog)
+  assert.deepEqual(ask(kept), ask(flow))
+  // No ComfyUI: bordas -10 e -20, ligações em objeto e nenhum id repetido entre os planos.
+  const wf = toWorkflow(flow.nodes, flow.edges, flow.groups, catalog, flow.subs)
+  const [quadro, inverte] = wf.definitions.subgraphs
+  assert.deepEqual([quadro.id, inverte.id], ['quadro', 'inverte'])
+  assert.deepEqual(quadro.links.filter(l => l.origin_id === -10).map(l => l.origin_slot), [0, 1])
+  assert.equal(inverte.links.filter(l => l.target_id === -20).length, 1)
+  const ids = [wf, quadro, inverte].flatMap(g => g.nodes.map(n => n.id))
+  assert.equal(new Set(ids).size, ids.length)
+  assert.deepEqual(wf.nodes[0].widgets_values_named, { width: 160, color: 255 })
+  // Versão antiga dele lê o valor do campo de dentro.
+  assert.deepEqual(quadro.nodes[0].widgets_values, [160, 96, 1, 255])
+})
+
+test('campo promovido do jeito antigo (proxyWidgets) vira campo do nó, e a prévia e o controle da seed não', () => {
+  const file = doc({ inputs: [], widgets_values: [160, 48], widgets_values_named: undefined, properties: { proxyWidgets: [['10', 'width'], ['10', 'height'], ['10', '$$canvas-image-preview'], ['10', 'control_after_generate']] } })
+  const flow = folded(file)
+  const def = withSubs(catalog, flow.subs).quadro
+  assert.deepEqual(def.inputs.map(i => i.name), ['width', 'color', 'height'])
+  const { width, height } = ask(flow).prompt['1:10'].inputs
+  assert.deepEqual([width, height], [160, 48])
+})
+
+test('dois nós do mesmo subgrafo: cada um com os seus valores, e a seed sorteada é a do nó', () => {
+  const flow = folded()
+  flow.nodes = [{ ...flow.nodes[0], id: '7', values: { width: 32 }, random: ['color'] }, ...flow.nodes, { ...flow.nodes[1], id: '8' }]
+  flow.edges = [...flow.edges, { id: 'x', source: '7', sourceHandle: 'o0', target: '8', targetHandle: 'i:images' }]
+  const { prompt } = ask(flow)
+  assert.deepEqual([prompt['1:10'].inputs.width, prompt['7:10'].inputs.width, prompt['7:10'].inputs.color], [160, 32, 0])
+  const seeded = { ...catalog, EmptyImage: { ...catalog.EmptyImage, inputs: catalog.EmptyImage.inputs.map(i => (i.name === 'color' ? { ...i, widget: { ...i.widget, control: true } } : i)) } }
+  const next = reseed(flow, withSubs(seeded, flow.subs), null, false, () => 0.5)
+  const after = ask(next).prompt
+  assert.ok(after['7:10'].inputs.color > 0)
+  assert.equal(after['1:10'].inputs.color, 255, 'o outro nó não muda')
+  assert.equal(reseed(flow, withSubs(seeded, flow.subs), new Set(['1:10'])), flow, 'fora do que vai rodar, nada muda')
+})
+
+test('dois nós do mesmo subgrafo, só um sorteando a seed: exportar e abrir de novo não solta a seed fixa do outro', () => {
+  const flow = folded()
+  const twin = (id, random) => ({ ...flow.nodes[0], id, ...(random ? { random } : {}) })
+  const cat = { ...catalog, EmptyImage: { ...catalog.EmptyImage, inputs: catalog.EmptyImage.inputs.map(i => (i.name === 'color' ? { ...i, widget: { ...i.widget, control: true } } : i)) } }
+  const nodes = [twin('1', ['color']), twin('2'), twin('3', ['color'])]
+  const wf = json(toWorkflow(nodes, [], [], cat, flow.subs))
+  assert.equal(wf.definitions.subgraphs.filter(s => s.name === 'Quadro').length, 2, 'os dois que sorteiam dividem um')
+  const back = importFlow(wf, cat, { folded: true })
+  assert.deepEqual(back.nodes.map(n => n.random), [['color'], undefined, ['color']])
+  assert.deepEqual(nodes.map(n => n.type), ['quadro', 'quadro', 'quadro'], 'o fluxo na tela não muda')
+})
+
+test('dois nós do mesmo subgrafo com a LoRA promovida: cada um com a sua força', () => {
+  const cat = structuredClone(catalog)
+  cat.LoraLoaderModelOnly ??= { ...cat.LoraLoader, type: 'LoraLoaderModelOnly', inputs: cat.LoraLoader.inputs.filter(i => !/clip/.test(i.name)) }
+  const model = l => [{ name: 'model', type: 'MODEL', link: l }]
+  const host = (id, strength) => ({ id, type: 'l', pos: [0, 0], inputs: model(id), outputs: [{ name: 'MODEL', type: 'MODEL' }], widgets_values: [{ on: true, lora: 'a.safetensors', strength }], properties: { proxyWidgets: [['5', 'lora_1']] } })
+  const file = hosts => ({
+    nodes: [{ id: 9, type: 'CheckpointLoaderSimple', pos: [0, 0], outputs: [{ name: 'MODEL', type: 'MODEL' }], widgets_values: ['x'] }, ...hosts],
+    links: hosts.map(h => [h.id, 9, 0, h.id, 0, 'MODEL']),
+    definitions: { subgraphs: [{ id: 'l', name: 'L', inputs: [{ name: 'model', type: 'MODEL' }], outputs: [{ name: 'MODEL', type: 'MODEL' }], nodes: [{ id: 5, type: 'Power Lora Loader (rgthree)', pos: [0, 0], inputs: model(1), outputs: [{ name: 'MODEL', type: 'MODEL' }], widgets_values: [{}, { on: true, lora: 'a.safetensors', strength: 1 }] }], links: [link(1, -10, 0, 5, 0, 'MODEL'), link(2, 5, 0, -20, 0, 'MODEL')] }] },
+  })
+  const strengths = f => importFlow(f, cat).nodes.filter(n => /^LoraLoader/.test(n.type)).map(n => n.values.strength_model).sort()
+  assert.deepEqual(strengths(file([host(1, 0.2), host(2, 0.8)])), [0.2, 0.8])
+  // O que não promove nada fica com a força de dentro.
+  assert.deepEqual(strengths(file([host(1, 0.2), { ...host(2), widgets_values: [], properties: {} }])), [0.2, 1])
+  assert.equal(importFlow(file([host(1, 0.2)]), cat, { folded: true }).subs[0].id, 'l')
+  // Estragado, com ele dentro de si mesmo: não trava.
+  const loop = file([host(1, 0.2), host(2, 0.8)])
+  loop.definitions.subgraphs[0].nodes.push(host(6, 0.5))
+  assert.deepEqual(strengths(loop), [0.2, 0.8])
+})
+
+test('entrar, mudar e voltar: a mudança fica no subgrafo certo, e o que ninguém usa sai', () => {
+  const flow = folded()
+  const inside = subAt(flow, ['1', '11'])
+  assert.equal(inside.id, 'inverte')
+  assert.deepEqual(inside.nodes.slice(0, 2).map(n => n.id), [IN, OUT])
+  assert.equal(subAt(flow, ['1', 'nada']), undefined)
+  const at = subAt(flow, ['1'])
+  const next = putAt(flow, ['1'], { ...at, nodes: at.nodes.map(n => (n.id === '10' ? { ...n, values: { ...n.values, height: 48 } } : n)) })
+  assert.equal(ask(next).prompt['1:10'].inputs.height, 48)
+  assert.equal(ask(flow).prompt['1:10'].inputs.height, 96, 'o de antes continua inteiro, para o desfazer')
+  assert.deepEqual(putAt(flow, ['1'], { ...at, nodes: at.nodes.filter(n => n.id !== '11') }).subs.map(s => s.id), ['quadro'])
+  // Colado, vira outro subgrafo, com o de dentro também copiado.
+  let k = 0
+  const { subs, typeOf } = copySubs([flow.nodes[0]], flow.subs, () => `novo${++k}`)
+  assert.deepEqual(subs.map(s => s.id), ['novo1', 'novo2'])
+  assert.equal(typeOf('quadro'), 'novo1')
+  assert.ok(subs[0].nodes.some(n => n.type === 'novo2'))
+  assert.equal(usedSubs([flow.nodes[1]], flow.subs).length, 0)
+})
+
+test('ligação velha que sobrou no arquivo: vale a que o nó diz ter', () => {
+  const file = doc()
+  const sub = file.definitions.subgraphs[1]
+  sub.nodes.push({ id: 13, type: 'PrimitiveInt', pos: [0, 0], outputs: [{ name: 'INT', type: 'INT', links: [9] }], widgets_values: [4, 'fixed'] })
+  sub.links.push(link(9, 13, 0, 10, 0, 'INT'))
+  assert.equal(ask(folded(file)).prompt['1:10'].inputs.width, 160)
+})
+
+test('arquivo estragado: subgrafo que se contém não trava, e o que falta no motor é dito uma vez', () => {
+  const loop = doc()
+  loop.definitions.subgraphs[0].nodes.push({ id: 21, type: 'quadro', pos: [0, 0] })
+  const flow = folded(loop)
+  assert.equal(flow.warnings.length, 1)
+  assert.deepEqual(ask(flow), { prompt: WANT, errors: {} })
+  const odd = doc()
+  odd.definitions.subgraphs[1].nodes.push({ id: 12, type: 'NoDeFora', pos: [0, 0] })
+  assert.deepEqual(missingTypes(folded(odd), catalog), ['NoDeFora'])
+  assert.deepEqual(folded({ ...json(toFramesFile('x', [], [])), subs: [{ id: 'x' }, null] }).subs, [])
+})
+
+test('o MOSS Image da aba Imagem segue sem o que vem ligado do lado de fora, até ser medido', () => {
+  const file = doc()
+  assert.equal(asMeasured('image_z_image_turbo', file), file)
+  assert.equal(ask(folded(asMeasured('image_moss_image_t2i', file))).prompt['1:10'].inputs.width, 64)
+})

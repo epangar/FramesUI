@@ -471,7 +471,6 @@
   "Strength": "Intensité",
   "Strength of the change": "Intensité de la modification",
   "Style": "Style",
-  "Subgraphs nested too deep were ignored.": "Les sous-graphes imbriqués trop profondément ont été ignorés.",
   "Template not found.": "Workflow prêt introuvable.",
   "Templates": "Workflows prêts",
   "Text encoder": "Encodeur de texte",
@@ -2262,5 +2261,15 @@
   "Use the settings from this link?": "Utiliser les réglages de ce lien ?",
   "They replace what is in the Image tab. Nothing is generated until you click Generate.": "Ils remplacent le contenu de l’onglet Image. Rien n’est généré tant que vous ne cliquez pas sur Générer.",
   "This description is too long to fit in a link.": "Cette description est trop longue pour tenir dans un lien.",
-  "Link copied. Whoever opens it sees the description.": "Lien copié. La personne qui l’ouvre voit la description."
+  "Link copied. Whoever opens it sees the description.": "Lien copié. La personne qui l’ouvre voit la description.",
+  "Subgraph inputs": "Entrées du sous-graphe",
+  "Subgraph outputs": "Sorties du sous-graphe",
+  "Subgraph": "Sous-graphe",
+  "A subgraph that contained itself was left out.": "Un sous-graphe qui se contenait lui-même a été laissé de côté.",
+  "Open subgraph": "Ouvrir le sous-graphe",
+  "Open subgraph {0}": "Ouvrir le sous-graphe {0}",
+  "set outside the subgraph": "défini à l’extérieur",
+  "Where you are in the workflow": "Où vous êtes dans le workflow",
+  "Back (Esc)": "Retour (Échap)",
+  "Back": "Retour"
 }

@@ -1,6 +1,6 @@
 // Prova das abas, do menu do botão direito, da aparência dos nós, da seed nova a cada execução e do áudio no editor de nós, no app
 // real, numa pasta de dados à parte (<FRAMES_HOME>-editor, apagada no fim). O mouse e o teclado são de verdade (protocolo do navegador).
-// Uso: npm run verify:editor [-- --no-card]   (precisa do motor e do Juggernaut XL no PC)
+// Uso: npm run verify:editor [-- --no-card]   (precisa do motor e, sem --no-card, do Juggernaut XL no PC)
 import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { engineKind, enginePaths, framesHome } from '../src/engine/install.mjs'
@@ -86,6 +86,11 @@ const frames = (/** @type {any[]} */ nodes, /** @type {any[]} */ edges) => ({ fo
 const COLOR = frames(
   [n('1', 'PrimitiveInt', 0, 0, { value: 7 }), n('2', 'EmptyImage', 380, 40, { width: 256, height: 256, batch_size: 1, color: 0 }), n('3', 'SaveImage', 760, 90, { filename_prefix: 'Frames' })],
   [e('1', '2', 'color'), e('2', '3', 'images')],
+)
+// Segundos de processador, sem modelo: uma imagem enorme, borrada e gravada.
+const SLOW = frames(
+  [n('1', 'EmptyImage', 0, 0, { width: 8192, height: 8192, batch_size: 1, color: 1234567 }), n('2', 'ImageScale', 380, 0, { upscale_method: 'lanczos', width: 6000, height: 6000, crop: 'disabled' }), n('3', 'SaveImage', 760, 0, { filename_prefix: 'Frames' })],
+  [e('1', '2', 'image'), e('2', '3', 'images')],
 )
 const SOUND = frames(
   [n('1', 'EmptyAudio', 0, 0, { duration: 1.5, sample_rate: 44100, channels: 2 }), n('2', 'PreviewAudio', 420, 0, {}), n('3', 'SaveAudioMP3', 420, 300, { filename_prefix: 'audio/Frames', quality: 'V0' }), n('4', 'SaveAudio', 420, 600, { filename_prefix: 'Frames_som' })],
@@ -237,15 +242,14 @@ try {
   // Áudio salvo em subpasta não é resultado solto da pasta de saída.
   console.log('áudio:', await js(`JSON.stringify([...document.querySelectorAll('.fnode-audio audio')].map(a => a.src.slice(0, 40)))`))
 
-  // --no-card: para antes da parte que gera com modelo, para a placa ficar quieta.
-  card: {
-  if (process.argv.includes('--no-card')) {
-    console.log('PARCIAL: a aba fora da vista, fechar, reabrir e o limite de abas ficaram sem prova.')
-    break card
-  }
+  // --no-card: no lugar do fluxo padrão, um lento só de processador (nenhum modelo), para a placa ficar quieta.
+  {
+  const quiet = process.argv.includes('--no-card')
+  const slow = quiet ? 'lento' : 'Sem título'
   // ---- Resultado que chega com a aba fora da vista
-  await js(`document.querySelector('.flow-tab-new').click()`)
-  await waitFor('aba nova com o fluxo padrão', `document.querySelectorAll('.flow-tab').length === 3 && document.querySelectorAll('.react-flow__node').length === 7`, 10)
+  if (quiet) await drop('lento.frames', SLOW)
+  else await js(`document.querySelector('.flow-tab-new').click()`)
+  await waitFor('aba nova', `document.querySelectorAll('.flow-tab').length === 3 && document.querySelectorAll('.react-flow__node').length === ${quiet ? SLOW.nodes.length : 7}`, 10)
   await sleep(600)
   await run()
   await waitFor('rodando', `!!document.querySelector('.fnode[data-status=running]')`, 60)
@@ -257,7 +261,7 @@ try {
   fail((await js(`document.querySelector('${node('2')} header').innerText`)).includes('Fundo liso'), 'A aba deveria voltar como estava.')
   await key('z', 'KeyZ', 90, 2)
   fail((await js(`new Set([...document.querySelectorAll('.react-flow__node')].map(x => Math.round(x.getBoundingClientRect().top))).size`)) > 1, 'O desfazer da aba continua depois de trocar.')
-  await tabNamed('Sem título')
+  await tabNamed(slow)
   await waitFor('imagem na aba que estava fora da vista', `!!document.querySelector('.fnode[data-output] .fnode-images img')`, 10)
   await app.shot('e5-abas')
   fail(history().length === 7, 'A imagem da aba escondida foi para o Histórico.')
@@ -298,7 +302,10 @@ try {
   await app.shot('e7-doze-abas')
   fail(await js(`(() => { const s = document.querySelector('.flow-tabs').getBoundingClientRect(), b = document.querySelector('.flow-tab-new').getBoundingClientRect(); return b.right <= s.right + 1 })()`), 'Com doze abas na janela mínima, a fila de abas saiu do lugar.')
   await app.cdp('Emulation.clearDeviceMetricsOverride')
-  await js(`for (const k of Object.keys(localStorage)) if (k.startsWith('frames.flow')) localStorage.removeItem(k)`)
+  await js(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('frames.flow')) localStorage.removeItem(k); location.reload() })()`)
+  await sleep(1500)
+  await waitFor('app de volta', '!!document.querySelector(".foot .ready")', 60)
+  await openEditor()
   }
 
   // ---- Set e Get da KJNodes e um controle da rgthree, num arquivo do ComfyUI: abre sem as extensões e a imagem chega pelo nome
@@ -382,7 +389,8 @@ try {
   const skip = async () => {
     await js(`document.querySelector('${node('3')} header').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
     await sleep(200)
-    await js(`document.querySelector('${node('3')}').dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ctrlKey: true, bubbles: true }))`)
+    // Com o soltar: tecla que fica apertada faz o editor ignorar o Delete.
+    await js(`for (const t of ['keydown', 'keyup']) document.querySelector('${node('3')}').dispatchEvent(new KeyboardEvent(t, { key: 'b', code: 'KeyB', ctrlKey: true, bubbles: true }))`)
     await sleep(300)
     return js(`document.querySelector('${node('3')}').innerText.includes('Pulado')`)
   }
@@ -444,6 +452,145 @@ try {
   const sent = await js(`(async () => { const b = await createImageBitmap(await (await fetch(document.querySelector('${node('6')} img').src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return [b.width, b.height, ...c.getImageData(5, 5, 1, 1).data].join() })()`)
   fail(sent === '160,96,0,0,255,255', `O que ela transmite deveria chegar ao motor (160x96, azul): ${sent}`)
   console.log('Use Everywhere: as ligações sem fio aparecem no editor e rodam sem a extensão.')
+
+  // ---- Subgrafo: abre dobrado, com os campos dele; dois cliques entram; o que muda dentro vale fora
+  const go = (/** @type {number} */ id, /** @type {number} */ origin_id, /** @type {number} */ origin_slot, /** @type {number} */ target_id, /** @type {number} */ target_slot, type = 'IMAGE') => ({ id, origin_id, origin_slot, target_id, target_slot, type })
+  const [FRAME, FLIP] = ['3f0c1d52-0000-4000-8000-000000000001', '3f0c1d52-0000-4000-8000-000000000002']
+  await drop('dobrado.json', {
+    nodes: [
+      ui(1, FRAME, [0, 0], { inputs: [{ name: 'width', label: 'Largura da cena', type: 'INT', widget: { name: 'width' }, link: null }, { name: 'color', type: 'INT', widget: { name: 'color' }, link: null }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [1] }], widgets_values: [160, 255], widgets_values_named: { width: 160, color: 255 } }),
+      ui(2, 'SaveImage', [420, 0], { inputs: [{ name: 'images', type: 'IMAGE', link: 1 }], widgets_values: ['Frames'] }),
+    ],
+    links: [[1, 1, 0, 2, 0, 'IMAGE']],
+    groups: [],
+    version: 0.4,
+    definitions: {
+      subgraphs: [
+        { id: FLIP, name: 'Inverter cores', inputs: [{ name: 'image', type: 'IMAGE' }], outputs: [{ name: 'IMAGE', type: 'IMAGE' }], nodes: [ui(20, 'ImageInvert', [0, 0], { inputs: [{ name: 'image', type: 'IMAGE', link: 1 }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [2] }] })], links: [go(1, -10, 0, 20, 0), go(2, 20, 0, -20, 0)] },
+        {
+          id: FRAME, name: 'Quadro de cor', inputs: [{ name: 'width', label: 'Largura da cena', type: 'INT' }, { name: 'color', type: 'INT' }], outputs: [{ name: 'IMAGE', type: 'IMAGE' }],
+          nodes: [
+            ui(10, 'EmptyImage', [0, 0], { inputs: [{ name: 'width', type: 'INT', widget: { name: 'width' }, link: 1 }, { name: 'color', type: 'INT', widget: { name: 'color' }, link: 2 }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [3, 5] }], widgets_values: [64, 96, 1, 0] }),
+            ui(11, FLIP, [400, 0], { inputs: [{ name: 'image', type: 'IMAGE', link: 3 }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [4] }] }),
+            ui(12, 'PreviewImage', [400, 260], { inputs: [{ name: 'images', type: 'IMAGE', link: 5 }] }),
+          ],
+          links: [go(1, -10, 0, 10, 0, 'INT'), go(2, -10, 1, 10, 1, 'INT'), go(3, 10, 0, 11, 0), go(4, 11, 0, -20, 0), go(5, 10, 0, 12, 0)],
+        },
+      ],
+    },
+  })
+  const count = (/** @type {number} */ k) => `document.querySelectorAll('.react-flow__node').length === ${k}`
+  const trail = () => js(`[...document.querySelectorAll('.flow-crumbs li button')].map(b => b.innerText.trim())`)
+  const pixel = (/** @type {string} */ id) => js(`(async () => { const i = [...document.querySelectorAll('${node(id)} .fnode-images img')].pop(); const b = await createImageBitmap(i.src.startsWith('data:') ? i : await (await fetch(i.src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return [b.width, b.height, ...c.getImageData(5, 5, 1, 1).data].slice(0, 5).join() })()`)
+  const setField = (/** @type {string} */ id, /** @type {string} */ name, /** @type {string} */ v) =>
+    js(`(() => { const i = [...document.querySelectorAll('${node(id)} .fnode-field')].find(f => f.querySelector('span')?.innerText.trim() === '${name}').querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '${v}'); i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await waitFor('fluxo com subgrafo', `${count(2)} && !!document.querySelector('${node('1')} .fnode[data-sub]')`, 15)
+  await sleep(700)
+  fail((await shown('1', 'Largura da cena')) === '160' && (await shown('1', 'color')) === '255', 'O nó dobrado deveria mostrar os campos com os valores dele.')
+  await run()
+  await done()
+  await waitFor('a imagem do subgrafo', `document.querySelector('${node('2')} img')?.naturalWidth > 0 && !!document.querySelector('${node('1')} .fnode-images img')`, 10)
+  await app.shot('editor-subgrafo')
+  fail((await pixel('2')) === '160,96,255,255,0', `A cor do nó de fora, invertida pelo subgrafo de dentro: ${await pixel('2')}`)
+  // Entrar: dois cliques no nó.
+  await mouse(await at(`${node('1')} header`, 0.4), { clicks: 2 })
+  await waitFor('dentro do subgrafo', `${count(5)} && !!document.querySelector('.flow-crumbs')`, 5)
+  await sleep(900)
+  await app.shot('editor-subgrafo-dentro')
+  fail((await trail()).join('>') === 'dobrado>Quadro de cor', `A trilha: ${await trail()}`)
+  const within = await js(`document.querySelector('${node('10')}').innerText`)
+  fail(within.includes('definido fora') && (await js(`document.querySelector('${node('10')} .fnode').dataset.status`)) === 'done', `O nó de dentro mostra o que rodou e o que vem de fora: ${within}`)
+  fail(await js(`(() => { const c = document.querySelector('.flow-crumbs').getBoundingClientRect(), b = document.querySelector('.flow-bar.left').getBoundingClientRect(); return c.top >= b.bottom && [...document.querySelectorAll('.react-flow__node')].every(n => n.getBoundingClientRect().top >= c.bottom) })()`), 'A trilha não pode cobrir a barra nem os nós.')
+  // As bordas não se apagam.
+  await key('a', 'KeyA', 65, 2)
+  await key('Delete', 'Delete', 46)
+  await waitFor('só as bordas', count(2), 5)
+  await key('z', 'KeyZ', 90, 2)
+  await waitFor('de volta', count(5), 5)
+  // Mudar dentro, entrar mais um e voltar com Esc.
+  await setField('10', 'altura', '48')
+  await js(`document.querySelector('${node('11')} .fnode-open.enter').click()`)
+  await waitFor('no subgrafo de dentro', count(3), 5)
+  fail((await trail()).length === 3, `A trilha tem os três: ${await trail()}`)
+  await key('Escape', 'Escape', 27)
+  await waitFor('um acima', count(5), 5)
+  // Só até um nó de dentro.
+  await js(`document.querySelector('${node('11')} .fnode-play').click()`)
+  await done()
+  await waitFor('prévia no nó de dentro', `document.querySelector('${node('11')} .fnode-images img')?.naturalWidth === 160`, 10)
+  fail((await pixel('11')) === '160,48,255,255,0', `Até o nó de dentro, com a altura nova: ${await pixel('11')}`)
+  await js(`document.querySelector('.flow-crumbs li button').click()`)
+  await waitFor('de volta ao fluxo', `${count(2)} && !document.querySelector('.flow-crumbs')`, 5)
+  fail(await js(`document.querySelector('${node('1')}').classList.contains('selected')`), 'De volta, o subgrafo fica selecionado.')
+  await run()
+  await done()
+  await waitFor('a imagem nova', `document.querySelector('${node('2')} img')?.naturalHeight === 48`, 10)
+  // Só até o nó dobrado: roda o que tem dentro e mostra nele o que ele entrega.
+  await js(`document.querySelector('${node('1')} .fnode-play').click()`)
+  await sleep(400)
+  await done()
+  await waitFor('prévia no nó dobrado', `document.querySelectorAll('${node('1')} .fnode-images img').length === 2`, 10)
+  fail((await states()).split(',').pop() === 'done' && (await js(`document.querySelector('${node('1')} .fnode').dataset.status`)) === 'done', `Executar até o subgrafo: ${await states()}`)
+  // O que falta num nó de dentro aparece no nó dobrado, e some quando volta.
+  await mouse(await at(`${node('1')} header`, 0.4), { clicks: 2 })
+  await waitFor('dentro, para tirar uma ligação', count(5), 5)
+  const linked = await js(`document.querySelectorAll('.react-flow__edge').length`)
+  await js(`[...document.querySelectorAll('.react-flow__edge')].find(e => e.dataset.id.includes('11') && !e.dataset.id.startsWith('11')).dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
+  await key('Delete', 'Delete', 46)
+  await waitFor('ligação de dentro apagada', `document.querySelectorAll('.react-flow__edge').length === ${linked - 1}`, 5)
+  await key('Escape', 'Escape', 27)
+  await waitFor('fora', count(2), 5)
+  await js(`document.querySelector('.flow-bar .btn.primary').click()`)
+  await waitFor('erro no nó dobrado', `document.querySelector('${node('1')} .fnode').dataset.status === 'error' && !!document.querySelector('.flow-note[data-kind=error]')`, 5)
+  await app.shot('editor-subgrafo-erro')
+  await key('z', 'KeyZ', 90, 2)
+  await waitFor('ligação de volta', `${count(5)} && document.querySelectorAll('.react-flow__edge').length === ${linked}`, 5)
+  await key('Escape', 'Escape', 27)
+  await waitFor('fora de novo', count(2), 5)
+  await run()
+  await done()
+  fail((await states()).split(',').pop() === 'done' && (await js(`document.querySelector('${node('1')} .fnode').dataset.status`)) === 'done', 'Com a ligação de volta, roda e o erro some.')
+  // Desfazer de fora leva a tela aonde a mudança foi.
+  await key('z', 'KeyZ', 90, 2)
+  await waitFor('desfazer entra no subgrafo', `${count(5)} && !!document.querySelector('.flow-crumbs')`, 5)
+  fail((await shown('10', 'altura')) === '96', `Ctrl+Z deveria voltar a altura: ${await shown('10', 'altura')}`)
+  await key('y', 'KeyY', 89, 2)
+  await waitFor('refazer', `${count(2)} || [...document.querySelectorAll('${node('10')} input')].some(i => i.value === '48')`, 5)
+  if (await js(`!!document.querySelector('.flow-crumbs')`)) await key('Escape', 'Escape', 27)
+  await waitFor('no fluxo', count(2), 5)
+  // Colar: a cópia é outro subgrafo, e mudar um não muda o outro.
+  await mouse(await at(`${node('1')} header`, 0.4))
+  await key('d', 'KeyD', 68, 2)
+  await waitFor('cópia', count(3), 5)
+  await sleep(700)
+  const pair = await saved(`d.nodes.filter(n => d.subs.some(s => s.id === n.type)).map(n => n.type)`)
+  fail(pair.length === 2 && pair[0] !== pair[1] && (await saved('d.subs.length')) === 4, `A cópia deveria ter o seu: ${pair}`)
+  await key('z', 'KeyZ', 90, 2)
+  await waitFor('sem a cópia', count(2), 5)
+  // Outra aba e volta: continua dentro. Reabrindo o app, o fluxo volta dobrado.
+  await mouse(await at(`${node('1')} header`, 0.4), { clicks: 2 })
+  await waitFor('dentro', count(5), 5)
+  const inside = await js(`[...document.querySelectorAll('.flow-tab [role=tab]')].findIndex(t => t.getAttribute('aria-selected') === 'true')`)
+  await js(`document.querySelectorAll('.flow-tab [role=tab]')[${inside ? 0 : 1}].click()`)
+  await waitFor('outra aba', `!document.querySelector('.flow-crumbs')`, 5)
+  await js(`document.querySelectorAll('.flow-tab [role=tab]')[${inside}].click()`)
+  await waitFor('ainda dentro', `${count(5)} && !!document.querySelector('.flow-crumbs')`, 5)
+  await app.cdp('Emulation.setDeviceMetricsOverride', { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false })
+  await sleep(500)
+  await app.shot('editor-subgrafo-minima')
+  fail(await js(`(() => { const c = document.querySelector('.flow-crumbs').getBoundingClientRect(), b = document.querySelector('.flow-bar.left').getBoundingClientRect(), q = document.querySelector('.flow-queue')?.getBoundingClientRect(); return c.top >= b.bottom && (!q || c.right <= q.left) })()`), 'Na janela mínima, a trilha bate na barra ou na fila.')
+  await app.cdp('Emulation.clearDeviceMetricsOverride', {})
+  await sleep(600)
+  await js('location.reload()')
+  await sleep(1500)
+  await waitFor('app de volta', '!!document.querySelector(".foot .ready")', 60)
+  await openEditor()
+  fail((await js(count(2))) && (await shown('1', 'Largura da cena')) === '160', 'Reaberto, o fluxo deveria voltar dobrado.')
+  await mouse(await at(`${node('1')} header`, 0.4), { clicks: 2 })
+  await waitFor('dentro, depois de reabrir', count(5), 5)
+  fail((await shown('10', 'altura')) === '48', 'A mudança de dentro deveria ter ficado guardada.')
+  await key('Escape', 'Escape', 27)
+  console.log('Subgrafo: abre dobrado, entra, muda, volta, roda, desfaz, copia e reabre.')
 
   // ---- Ao abrir, nenhum nó atrás da barra: inteiro quando cabe a 60%, senão do começo; "Ajustar à tela" também
   const api = Object.fromEntries([...Array(24)].map((_, k) => [k + 1, { class_type: 'ImageScaleBy', inputs: { image: k % 6 ? [String(k), 0] : undefined, upscale_method: 'nearest-exact', scale_by: 1 } }]))

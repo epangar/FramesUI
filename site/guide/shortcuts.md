@@ -73,4 +73,6 @@ See [Node editor](./node-editor). Run, Open and Save work while a field has focu
 | <kbd>↑</kbd> / <kbd>↓</kbd>, <kbd>Esc</kbd> / <kbd>Tab</kbd> in the context menu | Move focus between items or close the menu. |
 | <kbd>Esc</kbd> in the Export menu | Close the menu while focus is inside it. |
 | Double-click a connection | Add a reroute. |
+| Double-click a subgraph | Open it. |
+| <kbd>Esc</kbd> inside a subgraph | Go back one level. |
 | Double-click a node title | Rename it. In the name field, <kbd>Enter</kbd> saves and <kbd>Esc</kbd> cancels. |
