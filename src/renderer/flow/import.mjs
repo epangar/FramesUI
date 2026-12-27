@@ -531,7 +531,14 @@ export function settleNames(nodes, edges) {
     names.set(id, name)
   }
   for (const g of nodes.filter(n => n.type === 'GetNode' && n.values.name)) {
-    const near = (/** @type {FlowNode} */ n) => (g.id.startsWith(scopeOf(n.id)) ? scopeOf(n.id).length : -1)
+    // Primeiro os que o cercam, do mais perto ao mais longe; sem nenhum, o que está mais para dentro do mesmo subgrafo que ele.
+    const near = (/** @type {FlowNode} */ n) => {
+      const own = scopeOf(n.id)
+      if (g.id.startsWith(own)) return own.length
+      let shared = scopeOf(g.id)
+      while (!own.startsWith(shared)) shared = scopeOf(shared.slice(0, -1))
+      return shared.length - 1e6
+    }
     const set = sets.filter(n => n.values.name === g.values.name).sort((a, b) => near(b) - near(a))[0]
     if (set) names.set(g.id, names.get(set.id))
   }

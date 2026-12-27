@@ -143,7 +143,8 @@ export function unfold(nodes, edges, subs, depth = 0, only) {
       const random = [...new Set([...(n.random ?? []), ...to.random])]
       return { ...n, values: { ...n.values, ...to.values }, ...(random.length ? { random } : {}) }
     })
-    const inner = unfold(filled, sub.edges, subs, depth + 1)
+    // A entrada sem nada ligado fora já virou valor: sem tirar a ligação dela, um subgrafo aqui dentro esperaria por ela e perderia o valor.
+    const inner = unfold(filled, sub.edges.filter(e => e.source !== IN || outer(sub.inputs[slot(e.sourceHandle)])), subs, depth + 1)
     const at = (/** @type {string} */ id) => (isEnd(id) ? id : `${host.id}:${id}`)
     const inside = inner.edges.map(e => ({ ...e, source: at(e.source), target: at(e.target) }))
     /** Quem está do outro lado da borda. @param {FlowEdge} e @param {{ source: string, sourceHandle: string } | undefined} from */

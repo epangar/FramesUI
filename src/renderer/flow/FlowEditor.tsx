@@ -1127,19 +1127,17 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
     commit()
     const { nodes, edges } = now.current
     const host = `n${Date.now().toString(36)}`
-    const { plane, sub } = makeSub({ nodes: plainNodes(nodes), edges: plainEdges(edges), groups: plainGroups(nodes) }, new Set(picked.map(n => n.id)), catalog, e => outType(catalog, nodes, e, edges), { id: crypto.randomUUID(), name: tr('Subgraph'), host })
+    const { plane, subs } = makeSub(wholeOf(now.current), book.path, new Set(picked.map(n => n.id)), catalog, e => outType(catalog, nodes, e, edges), { name: tr('Subgraph'), host, newId: () => crypto.randomUUID() })
     const at = prefixOf(book.path)
-    replacePlane(plane, [...book.flow.subs, sub], new Set([host]), picked.map(n => [at + n.id, `${at}${host}:${n.id}`]))
+    replacePlane(plane, subs, new Set([host]), picked.map(n => [at + n.id, `${at}${host}:${n.id}`]))
   }
   /** O subgrafo se desfaz, e os nós de dentro voltam para este plano. */
   const unfoldNode = (id: string) => {
-    const { nodes, edges } = now.current
-    const sub = book.flow.subs.find(s => s.id === nodes.filter(isFrames).find(n => n.id === id)?.data.type)
-    if (!sub) return
+    const open = openSub(wholeOf(now.current), book.path, id, catalog, () => crypto.randomUUID())
+    if (!open) return
     commit()
-    const { plane, ids } = openSub({ nodes: plainNodes(nodes), edges: plainEdges(edges), groups: plainGroups(nodes) }, id, sub, catalog)
     const at = prefixOf(book.path)
-    replacePlane(plane, book.flow.subs, new Set(ids.values()), [...ids].map(([was, is]) => [`${at}${id}:${was}`, at + is]))
+    replacePlane(open.plane, open.subs, new Set(open.ids.values()), [...open.ids].map(([was, is]) => [`${at}${id}:${was}`, at + is]))
   }
 
   // Duplo clique numa ligação: um ponto de passagem (reroute) no meio dela, para arrumar o caminho.
