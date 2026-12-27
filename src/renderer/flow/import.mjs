@@ -454,7 +454,11 @@ function readWidgets(def, wv, names) {
   const values = defaultValues(def)
   /** @type {string[]} */
   const random = []
-  if (Array.isArray(wv)) {
+  if (Array.isArray(wv) && def.inputs[0]?.own) {
+    // A escolha, a posição dela (que o app calcula, e a primeira versão do nó não guardava) e as opções, uma por campo.
+    if (wv.length) values[def.inputs[0].name] = wv[0]
+    wv.slice(typeof wv[1] === 'number' ? 2 : 1).forEach((v, k) => v && (values[`option${k + 1}`] = String(v)))
+  } else if (Array.isArray(wv)) {
     // Na ordem dos campos, entrando nos campos revelados por cada combo dinâmico logo depois dele.
     // Depois de uma seed vem o "controle após gerar" ("randomize"), que não vai ao motor.
     // Com os nomes, cada campo pega o valor dele. O que não está no arquivo pega o da vez se ninguém mais é dono (campo que mudou de nome);
