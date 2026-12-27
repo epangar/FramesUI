@@ -288,6 +288,18 @@ test('elementos: personagem salvo antes da ficha volta sem ficha, não com a que
   assert.deepEqual(keepSaved(plan, []).cast[0].traits, plan.cast[0].traits, 'sem elemento salvo, nada muda')
 })
 
+test('elementos: a voz é guardada com o personagem e vale no drama seguinte; sem voz salva, fica a do roteiro', () => {
+  const saved = readElement({ kind: 'cast', name: 'Mara', look: 'a woman', voice: '  low, hoarse voice of a tired woman ' }).element
+  assert.equal(saved?.voice, 'low, hoarse voice of a tired woman')
+  assert.ok(!('voice' in (readElement({ kind: 'places', name: 'Deserto', look: 'a desert', voice: 'x' }).element ?? {})), 'lugar não fala')
+  assert.ok(!('voice' in (readElement({ kind: 'cast', name: 'Mara', look: 'a woman' }).element ?? {})))
+  const read = readDirector(JSON.stringify(good), { seconds: 12 }).plan
+  const drama = { ...read, studio: /** @type {const} */ ('drama'), cast: read.cast.map(c => ({ ...c, voice: 'bright young voice' })) }
+  assert.equal(keepSaved(drama, [saved]).cast[0].voice, saved.voice)
+  assert.equal(keepSaved(drama, [{ kind: 'cast', name: 'Mara', look: 'a woman' }]).cast[0].voice, 'bright young voice')
+  assert.ok(!('voice' in keepSaved(read, [saved]).cast[0]), 'só o drama tem voz')
+})
+
 test('ficha: altura em polegadas quebra o JSON, e o erro diz ao modelo o que consertar', () => {
   const answer = JSON.stringify(good).replace('"face":', '"body":"slim, 5\'2"","face":')
   const r = readDirector(answer, { seconds: 12 })

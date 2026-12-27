@@ -150,7 +150,7 @@ Click **Save to my elements** on a character or a place to keep it, with its she
 - Click one to start a Cinema film with it.
 - Or type **@** in the idea and pick it from the list: *@Mara goes back to the desert at night*.
 
-The element comes into the new film with the same name, description, profile and sheet, so the cast step does not draw it again. Deleting an element keeps its picture in the History.
+The element comes into the new film with the same name, description, profile and sheet, so the cast step does not draw it again. In a short drama it also keeps its **Voice** description. An element saved before this version has no voice: save it again from the film. Deleting an element keeps its picture in the History.
 
 ## Checking the shots
 

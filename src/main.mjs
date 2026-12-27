@@ -3453,7 +3453,11 @@ action(
     if (!read.element) throw new Error(tr('Invalid request.'))
     const next = { ...read.element, id: read.element.id || randomUUID().slice(0, 12) }
     if (next.sheet) next.sheet = filmEntry(next.sheet, 'image').file
-    const list = readElements().filter(x => x.id !== next.id)
+    const all = readElements()
+    // Salvo de novo por um filme sem voz (só o drama manda o campo): a voz de antes fica.
+    const voice = /** @type {any} */ (element).voice === undefined && all.find(x => x.id === next.id)?.voice
+    if (voice && next.kind === 'cast') next.voice = voice
+    const list = all.filter(x => x.id !== next.id)
     if (list.length >= MAX_ELEMENTS) throw new Error(tr('You have {0} saved elements, the most there can be. Delete one first.', String(MAX_ELEMENTS)))
     writeWhole(elementsFile, JSON.stringify([next, ...list]))
     return next

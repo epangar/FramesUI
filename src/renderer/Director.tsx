@@ -248,7 +248,7 @@ export function Director({ history, klein, enqueue, leave, onResults, onDownload
     setError('')
     try {
       const sheet = d.sheets[m.id]
-      const e = await window.api.elementSave({ element: { id: d.elements?.[m.id], kind, name: m.name, look: m.look, ...(m.traits ? { traits: m.traits } : {}), ...(sheet && known.has(sheet) ? { sheet } : {}) } })
+      const e = await window.api.elementSave({ element: { id: d.elements?.[m.id], kind, name: m.name, look: m.look, ...(m.traits ? { traits: m.traits } : {}), ...(d.plan.studio === 'drama' ? { voice: m.voice ?? '' } : {}), ...(sheet && known.has(sheet) ? { sheet } : {}) } })
       patch(d.id, x => ({ ...x, elements: { ...x.elements, [m.id]: e.id } }))
     } catch (err) {
       setError(message(err))
