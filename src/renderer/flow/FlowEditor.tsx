@@ -63,6 +63,7 @@ import {
   type NodeDef,
   feeds,
   isPass,
+  keepChoice,
   SWITCH,
 } from './graph.mjs'
 import { flatten, importFlow, missingTypes, readFlowFile, reviveFlow, toFramesFile, type FlowGroup, type Imported } from './import.mjs'
@@ -386,7 +387,7 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
   }
   const inputs = activeInputs(def.inputs, data.values, connected)
   const links = inputs.filter(i => i.link)
-  const widgets = inputs.filter(i => i.widget)
+  const widgets = inputs.filter(i => i.widget && !i.computed)
   const end = isEnd(data.type)
   return (
     <div className="fnode" data-sub={def.sub || undefined} data-end={end || undefined} data-status={data.status} data-selected={selected || undefined} data-output={def.outputNode || undefined} data-mode={MODES[data.mode ?? 0]} data-tint={data.color ? '' : undefined} data-collapsed={data.collapsed || undefined} style={data.color ? ({ '--tint': data.color } as CSSProperties) : undefined}>
@@ -958,7 +959,13 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
       commit,
       setValue: (id: string, field: string, value: unknown) => {
         commit(`${id}:${field}`)
-        setNodes(list => list.map(n => (n.id === id && isFrames(n) ? { ...n, data: { ...n.data, values: { ...n.data.values, [field]: value } } } : n)))
+        setNodes(list =>
+          list.map(n => {
+            if (n.id !== id || !isFrames(n)) return n
+            const values = { ...n.data.values, [field]: value }
+            return { ...n, data: { ...n.data, values: catalog[n.data.type]?.inputs[0]?.own && field !== 'choice' ? keepChoice(values) : values } }
+          }),
+        )
       },
       setGroup: (id: string, patch: Partial<GData>) => {
         commit(`${id}:grupo`)

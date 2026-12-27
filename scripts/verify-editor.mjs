@@ -453,6 +453,48 @@ try {
   fail(sent === '160,96,0,0,255,255', `O que ela transmite deveria chegar ao motor (160x96, azul): ${sent}`)
   console.log('Use Everywhere: as ligações sem fio aparecem no editor e rodam sem a extensão.')
 
+  // ---- Custom Combo: a lista escrita no nó abre inteira, e a posição da escolha chega ao motor (é a cor da imagem)
+  {
+    await drop('custom-combo.json', {
+      nodes: [
+        ui(1, 'CustomCombo', [0, 0], { inputs: [{ name: 'choice', type: 'COMBO', widget: { name: 'choice' }, link: null }], outputs: [{ name: 'STRING', type: 'STRING', links: [] }, { name: 'INDEX', type: 'INT', links: [1] }], widgets_values: ['Forte', 2, 'Suave', 'Normal', 'Forte', 'Total', ''] }),
+        ui(2, 'EmptyImage', [380, 0], { inputs: [{ name: 'color', type: 'INT', widget: { name: 'color' }, link: 1 }], outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [2] }], widgets_values: [320, 192, 1, 0] }),
+        ui(3, 'SaveImage', [760, 0], { inputs: [{ name: 'images', type: 'IMAGE', link: 2 }], widgets_values: ['Frames'] }),
+      ],
+      links: [[1, 1, 1, 2, 0, 'INT'], [2, 2, 0, 3, 0, 'IMAGE']],
+      groups: [],
+      version: 0.4,
+    })
+    await waitFor('fluxo do Custom Combo', `document.querySelectorAll('.react-flow__node').length === 3 && document.querySelectorAll('.react-flow__edge-path').length === 2`, 15)
+    const combo = () => js(`(() => { const n = document.querySelector('${node('1')}'); const s = n.querySelector('select'); return JSON.stringify([s.value, [...s.options].map(o => o.value), [...n.querySelectorAll('input[type=text]')].map(i => i.value)]) })()`)
+    const before = await combo()
+    fail(before === JSON.stringify(['Forte', ['Suave', 'Normal', 'Forte', 'Total'], ['Suave', 'Normal', 'Forte', 'Total', '']]), `O Custom Combo deveria mostrar a lista do arquivo e mais um campo vazio: ${before}`)
+    await sleep(700)
+    await app.shot('editor-custom-combo')
+    const blue = async () => {
+      const old = await js(`document.querySelector('${node('3')} img')?.src ?? ''`)
+      await run()
+      await done()
+      await waitFor('a imagem nova no resultado', `(() => { const i = document.querySelector('${node('3')} img'); return i?.naturalWidth > 0 && i.src !== ${JSON.stringify(old)} })()`, 10)
+      return js(`(async () => { const b = await createImageBitmap(await (await fetch(document.querySelector('${node('3')} img').src)).blob()); const c = new OffscreenCanvas(b.width, b.height).getContext('2d'); c.drawImage(b, 0, 0); return c.getImageData(5, 5, 1, 1).data[2] })()`)
+    }
+    const first = await blue()
+    fail(first === 2, `A posição da escolha (2) deveria chegar ao motor: ${first}`)
+    await js(`(() => { const s = document.querySelector('${node('1')} select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'Total'); s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+    await sleep(300)
+    const second = await blue()
+    fail(second === 3, `Trocada a escolha, a posição (3) deveria ir junto: ${second}`)
+    // Escrever no campo vazio põe a opção na lista e abre outro campo; apagar a escolhida leva à primeira.
+    const write = (/** @type {number} */ k, /** @type {string} */ v) => js(`(() => { const i = document.querySelectorAll('${node('1')} input[type=text]')[${k}]; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(v)}); i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await write(4, 'Extra')
+    await sleep(300)
+    await write(3, '')
+    await sleep(300)
+    const after = await combo()
+    fail(after === JSON.stringify(['Suave', ['Suave', 'Normal', 'Forte', 'Extra'], ['Suave', 'Normal', 'Forte', '', 'Extra', '']]), `A lista mudada no nó deveria valer na hora: ${after}`)
+    console.log('Custom Combo: a lista abre inteira, muda no nó, e a posição chega ao motor.')
+  }
+
   // ---- Subgrafo: abre dobrado, com os campos dele; dois cliques entram; o que muda dentro vale fora
   const go = (/** @type {number} */ id, /** @type {number} */ origin_id, /** @type {number} */ origin_slot, /** @type {number} */ target_id, /** @type {number} */ target_slot, type = 'IMAGE') => ({ id, origin_id, origin_slot, target_id, target_slot, type })
   const [FRAME, FLIP] = ['3f0c1d52-0000-4000-8000-000000000001', '3f0c1d52-0000-4000-8000-000000000002']

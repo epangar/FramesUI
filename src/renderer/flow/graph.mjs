@@ -8,7 +8,8 @@ import { rebrand } from '../../engine/templates.mjs'
  * @typedef {{ kind: 'int' | 'float' | 'text' | 'bool' | 'combo' | 'color' | 'raw', accepts: string, default: unknown, min?: number, max?: number, step?: number,
  *   multiline?: boolean, options?: string[], control?: boolean, socketless?: boolean, upload?: 'image' }} Widget
  * @typedef {{ type: string, names: string[], min: number }} Grow
- * @typedef {{ name: string, label?: string, optional: boolean, link?: string, widget?: Widget, dynamic?: Record<string, InputDef[]>, grow?: Grow }} InputDef
+ * @typedef {{ name: string, label?: string, optional: boolean, link?: string, widget?: Widget, dynamic?: Record<string, InputDef[]>, grow?: Grow, own?: boolean, computed?: boolean }} InputDef
+ * own: lista cujas opções a pessoa escreve no próprio nó (`ownOptions`); computed: valor que o app calcula, sem campo na tela.
  * @typedef {{ name: string, label?: string, type: string }} OutputDef
  * @typedef {{ type: string, title: string, category: string, description: string, outputNode: boolean, inputs: InputDef[], outputs: OutputDef[], virtual?: boolean, sub?: boolean }} NodeDef
  * @typedef {Record<string, NodeDef>} Catalog
@@ -142,8 +143,22 @@ export function parseCatalog(info) {
       outputs: (def.output ?? []).map((/** @type {unknown} */ t, /** @type {number} */ i) => ({ name: String(def.output_name?.[i] ?? t), type: Array.isArray(t) ? 'COMBO' : String(t) })),
     }
   }
+  // O motor não diz que a lista deste é a que a pessoa escreve no nó: lá quem sabe é a tela.
+  if (catalog.CustomCombo?.inputs[0]?.name === 'choice') catalog.CustomCombo.inputs[0].own = true
   for (const [type, def] of Object.entries(VIRTUAL)) catalog[type] ??= def
   return catalog
+}
+
+/** Os textos dos campos de opção do Custom Combo, na ordem, até o último preenchido. @param {Record<string, unknown>} values @returns {string[]} */
+function ownOptions(values) {
+  const last = Math.max(0, ...Object.keys(values).flatMap(k => (/^option\d+$/.test(k) && values[k] ? Number(k.slice(6)) : [])))
+  return Array.from({ length: Math.min(last, 1000) }, (_, k) => String(values[`option${k + 1}`] ?? ''))
+}
+
+/** A escolha do Custom Combo depois de a lista mudar: a mesma, se ainda está nela; senão, a primeira. @param {Record<string, unknown>} values */
+export function keepChoice(values) {
+  const options = ownOptions(values).filter(Boolean)
+  return options.includes(String(values.choice)) ? values : { ...values, choice: options[0] ?? '' }
 }
 
 /**
@@ -163,6 +178,19 @@ export function activeInputs(inputs, values, connected = new Set()) {
       names.slice(0, count).forEach((name, k) => out.push({ name, optional: input.optional || k >= min, link: type }))
       continue
     }
+    if (input.own) {
+      const options = ownOptions(values)
+      const { own, ...choice } = input
+      const text = { kind: /** @type {const} */ ('text'), accepts: 'STRING', default: '', socketless: true }
+      // A posição vai ao motor contada na lista inteira, com os campos vazios do meio, como o ComfyUI conta.
+      const index = options.length ? options.indexOf(String(values[input.name] ?? '')) : 0
+      out.push(
+        { ...choice, widget: { .../** @type {Widget} */ (input.widget), options: options.filter(Boolean) } },
+        { name: 'index', optional: true, computed: true, widget: { kind: 'int', accepts: 'INT', default: index, socketless: true } },
+        ...[...options, ''].map((_, k) => ({ name: `option${k + 1}`, optional: true, widget: text })),
+      )
+      continue
+    }
     out.push(input)
     if (input.dynamic) out.push(...activeInputs(input.dynamic[String(values[input.name] ?? input.widget?.default)] ?? [], values, connected))
   }
@@ -170,7 +198,7 @@ export function activeInputs(inputs, values, connected = new Set()) {
 }
 
 /** Valores iniciais dos campos de um nó (inclusive os revelados pelas opções padrão). @param {NodeDef} def */
-export const defaultValues = def => Object.fromEntries(activeInputs(def.inputs, {}).flatMap(i => (i.widget ? [[i.name, i.widget.default]] : [])))
+export const defaultValues = def => Object.fromEntries(activeInputs(def.inputs, {}).flatMap(i => (i.widget && !i.computed ? [[i.name, i.widget.default]] : [])))
 
 /** Tipo que uma entrada aceita por ligação, ou nada (campo sem ponto de ligação). @param {InputDef} i */
 export const inputType = i => i.link ?? (i.widget && !i.widget.socketless ? i.widget.accepts : undefined)
@@ -315,7 +343,7 @@ export function toPrompt(graphNodes, graphEdges, catalog, roots = []) {
       // Campo também aceita ligação: com ligação, o valor vem do outro nó.
       const edge = edges.find(e => e.target === id && e.targetHandle === `i:${input.name}`)
       if (edge) inputs[input.name] = [edge.source, Number(edge.sourceHandle.slice(1))]
-      else if (input.widget) inputs[input.name] = node.values[input.name] ?? input.widget.default
+      else if (input.widget) inputs[input.name] = (input.computed ? undefined : node.values[input.name]) ?? input.widget.default
       else if (!input.optional) errors[id] ??= tr('The input "{0}" is not connected.', input.name)
     }
     prompt[id] = { class_type: node.type, inputs }
@@ -331,7 +359,7 @@ export function nodeHeight(def) {
   if (!def) return 120
   const active = activeInputs(def.inputs, {})
   const ports = Math.max(active.filter(i => i.link).length, def.outputs.length)
-  const fields = active.filter(i => i.widget)
+  const fields = active.filter(i => i.widget && !i.computed)
   const multiline = fields.filter(i => i.widget?.kind === 'text' && i.widget.multiline).length
   return 40 + (ports ? ports * 26 + 16 : 0) + (fields.length ? fields.length * 36 + 20 : 0) + multiline * 60 + (def.outputNode ? 220 : 0)
 }
