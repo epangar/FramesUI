@@ -68,7 +68,8 @@ import {
 } from './graph.mjs'
 import { flatten, importFlow, missingTypes, readFlowFile, reviveFlow, toFramesFile, type FlowGroup, type Imported } from './import.mjs'
 import { makeSub, openSub } from './fold.mjs'
-import { copySubs, IN, isEnd, putAt, reseed, subAt, usedSubs, withSubs, type Flow, type Graph, type Sub } from './subgraph.mjs'
+import { dropPort, namePort, plug, type Side } from './ports.mjs'
+import { copySubs, IN, isEnd, NEW, putAt, reseed, subAt, usedSubs, withSubs, type Flow, type Graph, type Sub } from './subgraph.mjs'
 import { toApi, toWorkflow } from './export.mjs'
 import { templateModels } from '../../engine/templates.mjs'
 import { arrange, dropTab, framed, lookOf, MAX_TABS, readTab, readTabs, writeTab, writeTabs, type Doc, type Look } from './look.mjs'
@@ -213,6 +214,8 @@ const Ctx = createContext<{
   setGroup: (id: string, patch: Partial<GData>) => void
   commit: () => void
   enter: (id: string) => void
+  /** Outro nome para uma porta do subgrafo aberto; null tira a porta. */
+  setPort: (side: Side, k: number, name: string | null) => void
 }>(null!)
 
 // Cores de grupo: tons apagados que não brigam com o laranja do sistema.
@@ -327,9 +330,8 @@ function Widget({ id, input, value, random }: { id: string; input: InputDef; val
   )
 }
 
-/** O nome do nó sendo trocado: Enter ou sair do campo guarda, Esc desiste, vazio volta ao nome de sempre. */
-function NameField({ id, value }: { id: string; value: string }) {
-  const { setLook, rename } = useContext(Ctx)
+/** Um nome sendo trocado: Enter ou sair do campo guarda, Esc desiste, vazio volta ao nome de sempre. `onDone` sem nada: ficou como estava. */
+function NameField({ value, label, onDone }: { value: string; label: string; onDone: (next?: string) => void }) {
   const quit = useRef(false)
   return (
     <input
@@ -337,7 +339,7 @@ function NameField({ id, value }: { id: string; value: string }) {
       autoFocus
       defaultValue={value}
       maxLength={60}
-      aria-label={tr('Node name')}
+      aria-label={label}
       spellCheck={false}
       onFocus={e => e.target.select()}
       onKeyDown={e => {
@@ -346,10 +348,26 @@ function NameField({ id, value }: { id: string; value: string }) {
       }}
       onBlur={e => {
         const next = e.target.value.trim()
-        if (!quit.current && next !== value) setLook(new Set([id]), { title: next || undefined })
-        rename(id, false)
+        onDone(quit.current || next === value ? undefined : next)
       }}
     />
+  )
+}
+
+/** O nome de uma porta na borda do subgrafo aberto: clicar troca, e o × tira a porta. */
+function PortName({ side, k, name }: { side: Side; k: number; name: string }) {
+  const { setPort } = useContext(Ctx)
+  const [naming, setNaming] = useState(false)
+  if (naming) return <NameField value={name} label={tr('Name of {0}', name)} onDone={next => (setNaming(false), next !== undefined && setPort(side, k, next))} />
+  return (
+    <>
+      <button className="fnode-port-name nodrag" onClick={() => setNaming(true)} title={tr('Rename')} aria-label={tr('Rename {0}', name)}>
+        {name}
+      </button>
+      <button className="fnode-port-drop nodrag" onClick={() => setPort(side, k, null)} title={tr('Remove')} aria-label={tr('Remove {0}', name)}>
+        <X size={12} weight="bold" aria-hidden="true" />
+      </button>
+    </>
   )
 }
 
@@ -364,6 +382,10 @@ const AUDIO = /^data:audio\/|\.(flac|mp3|wav|opus|ogg)$/i
 
 const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FNode>) {
   const { catalog, runTo, rename, setLook, enter } = useContext(Ctx)
+  const name = (next?: string) => {
+    if (next !== undefined) setLook(new Set([id]), { title: next || undefined })
+    rename(id, false)
+  }
   // Só as ligações deste nó: ligar ou desligar outro nó não redesenha este.
   const conns = useNodeConnections({ handleType: 'target' })
   const connected = useMemo(() => new Set(conns.map(c => (c.targetHandle ?? '').slice(2))), [conns])
@@ -398,7 +420,7 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
             <CaretRight size={12} weight="bold" aria-hidden="true" />
           </button>
         )}
-        {data.renaming ? <NameField id={id} value={data.title ?? title(def)} /> : <span>{data.title ?? title(def)}</span>}
+        {data.renaming ? <NameField value={data.title ?? title(def)} label={tr('Node name')} onDone={name} /> : <span>{data.title ?? title(def)}</span>}
         {data.mode === 4 && <small className="fnode-mode" title={tr('Skipped: the input passes straight to the output. Ctrl+B turns it back on.')}>{tr('Skipped')}</small>}
         {data.mode === 2 && <small className="fnode-mode" title={tr('Muted: it does not run, nor what needs it. Ctrl+M turns it back on.')}>{tr('Muted')}</small>}
         {data.status === 'running' && <i className="fnode-run" aria-label={tr('Running')} />}
@@ -429,18 +451,22 @@ const FramesNode = memo(function FramesNode({ id, data, selected }: NodeProps<FN
       {!data.collapsed && (links.length > 0 || def.outputs.length > 0) && (
         <div className="fnode-io">
           <ul>
-            {links.map(i => (
-              <li key={i.name} className="fnode-port in">
+            {links.map((i, k) => (
+              <li key={i.name} className="fnode-port in" data-new={(end && i.name === NEW) || undefined}>
                 <Handle type="target" position={Position.Left} id={`i:${i.name}`} style={{ '--c': color(i.link!) } as CSSProperties} />
-                {i.label ?? label(end ? i.name.toLowerCase() : i.name)}
+                {!end ? (i.label ?? label(i.name)) : i.name === NEW ? tr('New output') : <PortName side="outputs" k={k} name={i.label ?? label(i.name.toLowerCase())} />}
                 {i.optional && !end && <small>{tr('optional')}</small>}
               </li>
             ))}
           </ul>
           <ul>
             {def.outputs.map((o, n) => (
-              <li key={n} className="fnode-port out">
-                {o.label ?? (TYPE_NAMES[o.type] && !def.sub && !end ? tr(TYPE_NAMES[o.type]) : label(o.name.toLowerCase()))}
+              <li key={end ? o.name : n} className="fnode-port out" data-new={(end && o.name === NEW) || undefined}>
+                {end ? (
+                  o.name === NEW ? tr('New input') : <PortName side="inputs" k={n} name={o.label ?? label(o.name.toLowerCase())} />
+                ) : (
+                  o.label ?? (TYPE_NAMES[o.type] && !def.sub ? tr(TYPE_NAMES[o.type]) : label(o.name.toLowerCase()))
+                )}
                 <Handle type="source" position={Position.Right} id={`o${n}`} style={{ '--c': color(o.type) } as CSSProperties} />
               </li>
             ))}
@@ -974,6 +1000,7 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
       },
       runTo: (id: string) => runRef.current(id),
       enter: (id: string) => goRef.current([...now.current.book.path, id]),
+      setPort: (side: Side, k: number, name: string | null) => portRef.current(side, k, name),
       setLook: (ids: Set<string>, patch: Partial<Look>) => {
         commit()
         setNodes(list => list.map(n => (ids.has(n.id) && isFrames(n) ? { ...n, data: { ...n.data, ...patch } } : n)))
@@ -1002,10 +1029,41 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
     const inp = def && activeInputs(def.inputs, dst.data.values, linkedHere).find(i => `i:${i.name}` === c.targetHandle)
     const out = outType(catalog, nodes, c, edges)
     const accepts = inp && inputType(inp)
+    // Da ponta nova de uma borda à da outra não passa nada.
+    if (isNew(c.source, c.sourceHandle) && isNew(c.target, c.targetHandle)) return false
     return c.source !== c.target && !!out && !!accepts && compatible(out, accepts)
   }
 
+  /** O ponto que faz uma porta nova, numa das bordas do subgrafo aberto. */
+  const isNew = (id: string | null, handle?: string | null) => {
+    const def = id && isEnd(id) ? catalog[id] : undefined
+    return !!def && (handle === `i:${NEW}` || handle === `o${def.outputs.length - 1}`)
+  }
+  /** O fluxo com as portas do subgrafo aberto mudadas: a definição, os nós que a usam e as ligações deste plano. */
+  const showPorts = (whole: Flow, next: Flow) => {
+    if (next === whole) return
+    commit()
+    const book = { ...now.current.book, flow: next }
+    const [was, is] = [subAt(whole, book.path)!, subAt(next, book.path)!]
+    // Quase sempre só as ligações mudam: os nós que não mudam não redesenham.
+    const changed = new Map(is.nodes.filter((n, k) => n !== was.nodes[k]).map(n => [n.id, n]))
+    setBook(book)
+    setNodes(list => list.map(n => (changed.has(n.id) && isFrames(n) ? { ...n, data: { ...n.data, values: changed.get(n.id)!.values, random: changed.get(n.id)!.random } } : n)))
+    setEdges(styled(catalogIn(base, book), planeNodes(is), is.edges))
+  }
+  const setPort = (side: Side, k: number, name: string | null) => {
+    const whole = wholeOf(now.current)
+    showPorts(whole, name === null ? dropPort(whole, book.path, side, k) : namePort(whole, book.path, side, k, name))
+  }
+  const portRef = useRef(setPort)
+  portRef.current = setPort
+
   const onConnect = (c: Connection) => {
+    if (isNew(c.source, c.sourceHandle) || isNew(c.target, c.targetHandle)) {
+      const whole = wholeOf(now.current)
+      const next = plug(whole, book.path, { source: c.source, sourceHandle: c.sourceHandle!, target: c.target, targetHandle: c.targetHandle! }, catalog, outType(catalog, nodes, c, edges))
+      return void (next && showPorts(whole, next))
+    }
     commit()
     // Cada entrada recebe uma ligação só: a nova substitui a antiga.
     setEdges(list =>
@@ -1018,7 +1076,7 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
 
   // Soltou a ligação no fundo: a busca abre ali, e o nó escolhido já entra ligado.
   const onConnectEnd: OnConnectEnd = (e, end) => {
-    if (end.toHandle || !end.fromNode || !end.fromHandle?.id || !(e.target as Element | null)?.closest?.('.react-flow__pane')) return
+    if (end.toHandle || !end.fromNode || !end.fromHandle?.id || isNew(end.fromNode.id, end.fromHandle.id) || !(e.target as Element | null)?.closest?.('.react-flow__pane')) return
     const { clientX: x, clientY: y } = 'changedTouches' in e ? e.changedTouches[0] : e
     const [node, handle, out] = [end.fromNode.id, end.fromHandle.id, end.fromHandle.type === 'source']
     const src = nodes.find(n => n.id === node)

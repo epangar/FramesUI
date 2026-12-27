@@ -1183,6 +1183,46 @@
 .fnode[data-end] .fnode-io {
   grid-template-columns: 1fr;
 }
+/* O nome da porta é um botão que troca o nome; o × aparece com o mouse na linha ou com o teclado nela. */
+.fnode-port-name {
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 4px;
+  color: inherit;
+}
+.fnode-port-name:hover {
+  color: var(--text);
+}
+.fnode-port-drop {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--text-3);
+  opacity: 0;
+}
+.fnode-port.out .fnode-port-drop {
+  order: -1;
+}
+.fnode-port:hover .fnode-port-drop,
+.fnode-port-drop:focus-visible {
+  opacity: 1;
+}
+.fnode-port-drop:hover {
+  background: rgb(255 255 255 / 0.1);
+  color: var(--text);
+}
+.fnode-port[data-new] {
+  color: var(--text-3);
+}
+.fnode-port .fnode-name {
+  margin: 0 -6px;
+}
 .fnode[data-end] .fnode-io ul:empty {
   display: none;
 }
