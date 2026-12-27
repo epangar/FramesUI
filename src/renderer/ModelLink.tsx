@@ -25,7 +25,7 @@ const TYPES: { folder: string; label: string; use: string }[] = [
 ]
 type Progress = Extract<DownloadEvent, { received: number }>
 
-export function ModelLinkBox({ freeGb }: { freeGb: number | null }) {
+export function ModelLinkBox({ freeGb, incoming, onIncomingRead }: { freeGb: number | null; incoming: string; onIncomingRead: () => void }) {
   const [link, setLink] = useState('')
   const [info, setInfo] = useState<ModelLink | null>(null)
   /** O link que info descreve: o campo pode mudar depois. */
@@ -70,13 +70,24 @@ export function ModelLinkBox({ freeGb }: { freeGb: number | null }) {
   )
   useEffect(() => () => void turn.current++, [])
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    if (!link.trim()) return
+  const look = (at: string) => {
     setInfo(null)
     latest.current = { asked: '', pick: '', folder: undefined }
-    read(link.trim())
+    read(at)
   }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (link.trim()) look(link.trim())
+  }
+  // Veio de um botão "Abrir no FramesUI" de um site: já no campo e lido, uma vez. Baixar continua sendo o clique da pessoa.
+  const box = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!incoming) return
+    setLink(incoming)
+    look(incoming)
+    box.current?.scrollIntoView({ block: 'center' })
+    onIncomingRead()
+  }, [incoming])
   const file = info?.file ?? null
   const type = TYPES.find(t => t.folder === file?.folder)
   const running = file ? progress[`${LINK}${file.folder}/${file.name}`] : undefined
@@ -106,7 +117,7 @@ export function ModelLinkBox({ freeGb }: { freeGb: number | null }) {
     : []
 
   return (
-    <section className="model-link" aria-label={tr('Add a model by link')} data-model-link>
+    <section className="model-link" ref={box} aria-label={tr('Add a model by link')} data-model-link>
       <form onSubmit={submit}>
         <LinkIcon size={20} aria-hidden="true" />
         <div>

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { IMAGE_SIZES } from '../src/engine/image.mjs'
-import { FORMATS, linkIn, MAX_LINK, OPEN_PAGE, readRecipe, recipeLink } from '../src/engine/recipe.mjs'
+import { FORMATS, linkIn, MAX_LINK, OPEN_PAGE, readModel, readRecipe, recipeLink } from '../src/engine/recipe.mjs'
+import { parseLink } from '../src/engine/link.mjs'
 
 const entry = (over = {}, request = {}) => ({
   file: 'Frames_1_.png', prompt: 'x', seed: 1125899906842624,
@@ -48,4 +49,16 @@ test('os formatos do link são os da aba Imagem', () => assert.deepEqual(FORMATS
 test('acha o link no que o Windows passa ao programa', () => {
   assert.equal(linkIn(['app.exe', '--', 'framesui://open?t=a']), 'framesui://open?t=a')
   assert.equal(linkIn(['app.exe', '.']), undefined)
+})
+
+test('modelo por link: só o Hugging Face, com nome e arquivo conferidos', () => {
+  const at = 'framesui://model?hf=Comfy-Org/z_image_turbo'
+  assert.equal(readModel(at), 'https://huggingface.co/Comfy-Org/z_image_turbo')
+  const file = readModel(`${at}&file=split_files%2Floras%2Fa%20b%23.safetensors&url=https://evil.test`)
+  assert.equal(file, 'https://huggingface.co/Comfy-Org/z_image_turbo/blob/main/split_files/loras/a%20b%23.safetensors')
+  // O que ele devolve é o que "Adicionar por link" sabe ler.
+  assert.deepEqual(parseLink(file), { site: 'huggingface', repo: 'Comfy-Org/z_image_turbo', rev: 'main', path: 'split_files/loras/a b#.safetensors', exact: true })
+  for (const bad of ['framesui://open?hf=a/b', 'https://model?hf=a/b', 'framesui://model', 'framesui://model?hf=a', 'framesui://model?hf=a/b/c', 'framesui://model?hf=../b', 'framesui://model?hf=a/b%3Fx', 'framesui://model?hf=evil.test%2F..%2Fa', `${at}&file=../../x`, `${at}&file=/x`, `${at}&file=${'a'.repeat(2000)}`, 'framesui://', 'nada'])
+    assert.equal(readModel(bad), null, bad.slice(0, 60))
+  assert.equal(readRecipe(at), null)
 })

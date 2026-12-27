@@ -2,17 +2,20 @@
 // Os dois sites são de mentira (servidor local, FRAMES_TEST_LINKS), com arquivos pequenos feitos aqui: nada é baixado da internet.
 // Arquivo único e vários, pasta certa, sha256, cancelar e continuar, sair da página no meio, arquivo trocado, login, mesmo nome,
 // falta de espaço, link ruim, site fora do ar, pedido de agente sem escolher o arquivo, e os 8 idiomas na janela mínima.
+// E o botão de um site (framesui://model), com o app fechado e aberto: mostra o modelo e não baixa.
 // --live: só lê (sem baixar) uma página de verdade de cada site, para saber se as APIs ainda respondem como o app espera.
 // Uso: npm run verify:link [-- --live]
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
+import electron from 'electron'
 import { engineKind, enginePaths, framesHome } from '../src/engine/install.mjs'
 import { hashFile } from '../src/engine/download.mjs'
 import { readLink } from '../src/engine/link.mjs'
 import { LANGS } from '../src/i18n.mjs'
-import { launch, sleep } from './cdp.mjs'
+import { launch, PROFILE, sleep } from './cdp.mjs'
 
 /** @param {unknown} ok @param {string} text */
 const fail = (ok, text) => {
@@ -120,7 +123,7 @@ process.env.FRAMES_TEST_LINKS = `http://127.0.0.1:${/** @type {import('node:net'
 /** @type {any} */
 let app
 try {
-  app = await launch()
+  app = await launch([], ['--', 'framesui://model?hf=ana/estilo'])
   const { cdp, js, shot, waitFor } = app
   await waitFor('motor ligado', '!!document.querySelector(".foot .ready")', 300)
   const setLang = async (/** @type {string} */ lang) => {
@@ -149,6 +152,32 @@ try {
   }
   const done = (/** @type {string} */ what) => waitFor(what, `!!document.querySelector('.model-link-done')`, 60)
   const same = (/** @type {string} */ file, /** @type {Buffer} */ b) => existsSync(path.join(models, file)) && sha(readFileSync(path.join(models, file))) === sha(b)
+
+  // O botão de um site: a página Modelos abre com o modelo lido e à vista, e nada baixa.
+  const arrived = async (/** @type {string} */ what, /** @type {string} */ link, /** @type {string} */ shows) => {
+    await waitFor(what, `document.querySelector('${BOX} input')?.value === ${JSON.stringify(link)} && !!document.querySelector('.model-link-found:not([aria-busy]) footer .btn.primary')`, 30)
+    await sleep(800)
+    fail((await text()).includes(shows), `${what}: faltou "${shows}": ${await text()}`)
+    fail(await js(`(() => { const r = document.querySelector('.model-link-found').getBoundingClientRect(); return r.top >= 0 && r.top < innerHeight - 100 })()`), `${what}: o modelo ficou fora da vista.`)
+    fail(!existsSync(path.join(models, 'loras/estilo.safetensors')) && !existsSync(path.join(models, 'vae')) && !(await js(`!!document.querySelector('.model-link-run')`)), `${what}: baixou sem o clique.`)
+  }
+  /** Como o Windows entrega com o app aberto: outra abertura, que passa o link e sai. @param {string} link */
+  const second = link =>
+    new Promise((ok, no) => {
+      const p = spawn(/** @type {any} */ (electron), [PROFILE, '.', '--', link], { stdio: 'ignore', env: process.env })
+      const late = setTimeout(() => (p.kill(), no(new Error('A segunda abertura não saiu.'))), 20_000)
+      p.on('exit', () => (clearTimeout(late), ok(undefined)))
+    })
+  await arrived('link que abriu o app', 'https://huggingface.co/ana/estilo', 'estilo zorg')
+  await shot('129-link-de-site')
+  await nav('templates')
+  await second('framesui://model?hf=ana/varios&file=split_files/vae/meu_vae.safetensors')
+  await arrived('link com o app aberto', 'https://huggingface.co/ana/varios/blob/main/split_files/vae/meu_vae.safetensors', 'meu_vae.safetensors')
+  await second('framesui://model?hf=ana/estilo') // já na página, com outro modelo aberto
+  await arrived('outro link na mesma página', 'https://huggingface.co/ana/estilo', 'estilo zorg')
+  await second('framesui://model?hf=../x')
+  await waitFor('aviso de link ruim', `!!document.querySelector('.toast.alarm')`, 10)
+  await js(`document.querySelector('.toast.alarm button').click()`)
 
   await setLang('pt-BR')
   await nav('models')

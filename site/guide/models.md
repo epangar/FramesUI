@@ -57,6 +57,8 @@ Where to find it afterwards:
 | Image or video model without the other parts | **Workflow** tab, or the template that asks for that file |
 | The others | **Workflow** tab |
 
+A site can also send you here with an **Open in FramesUI** button, which opens `framesui://model?hf=author/model` (add `&file=path/in/the/repo.safetensors` for one file). The app opens this page with the model already looked up. It only accepts Hugging Face, and nothing is downloaded until you click **Download**. Works in the installed app, on Windows and with the `.deb` on Linux.
+
 Some limits:
 
 - Only `.safetensors` files, because the other formats can carry code. Models split into several parts are not supported either.

@@ -576,13 +576,16 @@ export function App() {
       .catch(err => setBootError(message(err)))
   }
 
-  // "Abrir no FramesUI": a receita que chegou por um link espera a lista de modelos e o sim da pessoa.
-  const [arrived, setArrived] = useState<{ recipe: Recipe | null } | null>(null)
+  // "Abrir no FramesUI": a receita que chegou por um link espera a lista de modelos e o sim da pessoa; o modelo vai à página Modelos.
+  const [arrived, setArrived] = useState<{ recipe: Recipe | null; model: string | null } | null>(null)
+  const [modelLink, setModelLink] = useState('')
   const takeRecipe = () => void window.api.takeRecipe().then(got => got && setArrived(got)).catch(() => {})
   useEffect(() => {
     if (!arrived || !imageModels.length) return
     setArrived(null)
-    void openRecipe(arrived.recipe)
+    if (!arrived.model) return void openRecipe(arrived.recipe)
+    setModelLink(arrived.model)
+    go('models')
   }, [arrived, imageModels])
 
   useEffect(() => {
@@ -3064,6 +3067,8 @@ export function App() {
             videoStatus={videoStatus}
             current={model}
             onBoot={setBoot}
+            link={modelLink}
+            onLinkRead={() => setModelLink('')}
             onRemoved={f => {
               // Era o modelo em uso: a aba Imagem passa para o próximo disponível.
               if (model === f.name || model === f.use) setModel('')
