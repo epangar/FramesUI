@@ -50,7 +50,9 @@ Inside, **Subgraph inputs** and **Subgraph outputs** are its connections to the 
 
 When the same subgraph appears more than once in a workflow, a change inside it applies to all of them, and each keeps its own field values. A copy you paste is separate.
 
-Subgraphs stay folded in `.frames` files and in the workflow you export to ComfyUI. FramesUI does not create a subgraph from a selection yet.
+To make one, select the nodes and choose **Make a subgraph** in the right-click menu, or press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd>. The connections that crossed the selection become its inputs and outputs, and the workflow gives the same result. Rename it like any other node. **Unpack subgraph**, in the same menu, puts the nodes back in its place, with the values that were on it. If they do not fit there, the nodes to the right and below move to make room.
+
+Subgraphs stay folded in `.frames` files and in the workflow you export to ComfyUI. Adding an input to a finished subgraph is not possible yet.
 
 ## A new seed on every run
 

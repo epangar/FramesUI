@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { asMeasured } from '../src/engine/image.mjs'
 import { toWorkflow } from '../src/renderer/flow/export.mjs'
-import { parseCatalog, toPrompt } from '../src/renderer/flow/graph.mjs'
+import { makeSub, openSub } from '../src/renderer/flow/fold.mjs'
+import { nodeHeight, parseCatalog, toPrompt } from '../src/renderer/flow/graph.mjs'
 import { flatten, importFlow, missingTypes, reviveFlow, toFramesFile } from '../src/renderer/flow/import.mjs'
 import { copySubs, IN, OUT, putAt, reseed, subAt, usedSubs, withSubs } from '../src/renderer/flow/subgraph.mjs'
 
@@ -195,4 +196,97 @@ test('o MOSS Image da aba Imagem segue sem o que vem ligado do lado de fora, at�
   const file = doc()
   assert.equal(asMeasured('image_z_image_turbo', file), file)
   assert.equal(ask(folded(asMeasured('image_moss_image_t2i', file))).prompt['1:10'].inputs.width, 64)
+})
+
+/** O pedido com os ids trocados pelo conteúdo: diz se dois fluxos fazem a mesma coisa. */
+const same = flow => {
+  const { prompt, errors } = ask(flow)
+  const tell = id => ({ type: prompt[id].class_type, inputs: Object.fromEntries(Object.entries(prompt[id].inputs).map(([k, v]) => [k, Array.isArray(v) ? [tell(v[0]), v[1]] : v]).sort()) })
+  const used = new Set(Object.values(prompt).flatMap(n => Object.values(n.inputs)).filter(Array.isArray).map(v => v[0]))
+  return { errors, size: Object.keys(prompt).length, roots: Object.keys(prompt).filter(id => !used.has(id)).map(tell) }
+}
+const typeOf = flow => e => withSubs(catalog, flow.subs)[flow.nodes.find(n => n.id === e.source).type]?.outputs[Number(e.sourceHandle.slice(1))]?.type
+const fold = (flow, ids) => {
+  const { plane, sub } = makeSub(flow, new Set(ids), withSubs(catalog, flow.subs), typeOf(flow), { id: 'novo', name: 'Novo', host: 'h' })
+  return { ...plane, subs: [...flow.subs, sub] }
+}
+const undo = (flow, host, sub) => openSub(flow, host, sub, withSubs(catalog, flow.subs))
+const sample = name => importFlow(JSON.parse(readFileSync(new URL(`./fixtures/comfy/${name}.json`, import.meta.url), 'utf8')), catalog)
+
+test('fazer um subgrafo e desfazer: em qualquer corte de um fluxo real, o que roda é o mesmo', () => {
+  const flow = sample('image_sdxl_simple')
+  const want = same(flow)
+  assert.ok(flow.nodes.length > 5 && want.size > 5)
+  // Cada nó sozinho, cada par de vizinhos e metades alternadas.
+  const all = flow.nodes.map(n => n.id)
+  const cuts = [...all.map(id => [id]), ...all.map((id, k) => [id, all[(k + 1) % all.length]]), all.filter((_, k) => k % 2), all.slice(0, 5), all]
+  for (const cut of cuts) {
+    const folded = fold(flow, cut)
+    assert.equal(folded.nodes.length, all.length - cut.length + 1)
+    assert.deepEqual(same(folded), want, `dobrado: ${cut}`)
+    // Guardado, exportado para o ComfyUI e aberto de novo.
+    assert.deepEqual(same(importFlow(json(toFramesFile('x', folded.nodes, folded.edges, folded.groups, folded.subs)), catalog, { folded: true })), want)
+    assert.deepEqual(same(importFlow(json(toWorkflow(folded.nodes, folded.edges, folded.groups, catalog, folded.subs)), catalog, { folded: true })), want, `exportado: ${cut}`)
+    const { plane } = undo(folded, 'h', folded.subs[0])
+    assert.deepEqual(same({ ...plane, subs: [] }), want, `desfeito: ${cut}`)
+    const spots = g => Object.fromEntries(g.nodes.map(n => [n.id, n.position]))
+    assert.deepEqual(spots(plane), spots(flow), 'cada nó volta com o id e o lugar dele')
+  }
+})
+
+test('as portas do subgrafo novo: uma por origem, sem nome repetido, e o campo ligado continua campo', () => {
+  const node = (id, type, values = {}) => ({ id, type, position: { x: 0, y: 0 }, values })
+  const edge = (source, k, target, name) => ({ id: `${source}:${k}-${target}:${name}`, source, sourceHandle: `o${k}`, target, targetHandle: `i:${name}` })
+  const flow = {
+    nodes: [node('n', 'PrimitiveInt', { value: 32 }), node('a', 'EmptyImage', { width: 1, height: 2, batch_size: 1, color: 0 }), node('b', 'EmptyImage', { width: 3, height: 4, batch_size: 1, color: 0 }), node('s', 'SaveImage', { filename_prefix: 'x' }), node('t', 'SaveImage', { filename_prefix: 'y' }), node('u', 'SaveImage', { filename_prefix: 'z' })],
+    edges: [edge('n', 0, 'a', 'width'), edge('n', 0, 'b', 'width'), edge('a', 0, 's', 'images'), edge('a', 0, 't', 'images'), edge('b', 0, 'u', 'images')],
+    groups: [{ id: 'g', title: 'G', color: '#fff', x: -20, y: -40, w: 10, h: 10 }],
+    subs: [],
+  }
+  const next = fold(flow, ['a', 'b', 'g'])
+  assert.deepEqual(next.subs[0].inputs, [{ name: 'width', type: 'INT' }])
+  assert.deepEqual(next.subs[0].outputs, [{ name: 'IMAGE', type: 'IMAGE' }, { name: 'IMAGE_1', type: 'IMAGE' }])
+  assert.equal(withSubs(catalog, next.subs).novo.inputs[0].widget?.kind, 'int')
+  assert.deepEqual([next.groups.length, next.subs[0].groups.length, next.nodes.at(-1).position], [0, 1, { x: -20, y: -40 }])
+  assert.deepEqual(same(next), same(flow))
+  // Sem a ligação de fora, o valor escrito no nó vai junto ao desfazer.
+  const loose = { ...next, nodes: next.nodes.map(n => (n.id === 'h' ? { ...n, values: { width: 77 } } : n)), edges: next.edges.filter(e => e.target !== 'h') }
+  assert.deepEqual(undo(loose, 'h', next.subs[0]).plane.nodes.filter(n => n.type === 'EmptyImage').map(n => n.values.width), [77, 77])
+})
+
+test('desfeito, nenhum nó cai em cima de outro: os da direita e os de baixo abrem espaço', () => {
+  const flow = folded()
+  const under = { ...flow.nodes[1], id: '3', position: { x: 0, y: 260 } }
+  const { plane } = undo({ ...flow, nodes: [...flow.nodes, under] }, '1', flow.subs.find(s => s.id === 'quadro'))
+  const all = withSubs(catalog, flow.subs)
+  const box = n => ({ ...n.position, w: 300, h: nodeHeight(all[n.type]) })
+  for (const a of plane.nodes) for (const b of plane.nodes) if (a !== b) assert.ok(((p, q) => p.x >= q.x + q.w || q.x >= p.x + p.w || p.y >= q.y + q.h || q.y >= p.y + p.h)(box(a), box(b)), `${a.type} em cima de ${b.type}`)
+  assert.deepEqual(plane.nodes.find(n => n.id === '2').position, { x: 800, y: 0 })
+})
+
+test('desfazer um de dois iguais: o outro fica, e os ids e os nomes de Set e Get não se misturam', () => {
+  const flow = folded()
+  const twin = { ...flow, nodes: [...flow.nodes, { ...flow.nodes[0], id: '10' }] }
+  const { plane, ids } = undo(twin, '1', flow.subs.find(s => s.id === 'quadro'))
+  assert.deepEqual([...ids], [['10', '10_2'], ['11', '11']])
+  assert.deepEqual(plane.nodes.map(n => n.type).sort(), ['EmptyImage', 'SaveImage', 'inverte', 'quadro'])
+  assert.deepEqual(same({ ...plane, subs: flow.subs }), same(twin))
+  // Um Set dentro e outro fora com o mesmo nome; e um Get de cada lado da seleção.
+  const node = (id, type, values = {}) => ({ id, type, position: { x: 0, y: 0 }, values })
+  const edge = (source, target, name) => ({ id: `${source}:0-${target}:${name}`, source, sourceHandle: 'o0', target, targetHandle: `i:${name}` })
+  const color = (id, n) => node(id, 'EmptyImage', { width: 8, height: 8, batch_size: 1, color: n })
+  const named = {
+    nodes: [color('a', 1), node('sa', 'SetNode', { name: 'x' }), node('ga', 'GetNode', { name: 'x' }), node('1', 'SaveImage', { filename_prefix: 'fora' }), node('gb', 'GetNode', { name: 'x' }), node('2', 'SaveImage', { filename_prefix: 'dentro' })],
+    edges: [edge('a', 'sa', 'value'), edge('ga', '1', 'images'), edge('gb', '2', 'images')],
+    groups: [],
+    subs: [],
+  }
+  for (const cut of [['a', 'sa'], ['gb', '2'], ['sa'], ['ga']]) {
+    const f = fold(named, cut)
+    assert.deepEqual(same(f), same(named), `${cut}`)
+    assert.deepEqual(same({ ...undo(f, 'h', f.subs[0]).plane, subs: [] }), same(named), `desfeito: ${cut}`)
+  }
+  const inner = { id: 'z', name: 'Z', inputs: [], outputs: [], groups: [], nodes: [color('b', 2), node('sb', 'SetNode', { name: 'x' }), node('gc', 'GetNode', { name: 'x' }), node('3', 'SaveImage', { filename_prefix: 'z' })], edges: [edge('b', 'sb', 'value'), edge('gc', '3', 'images')] }
+  const both = { ...named, nodes: [...named.nodes, node('h', 'z')], subs: [inner] }
+  assert.deepEqual(same({ ...undo(both, 'h', inner).plane, subs: [] }), same(both))
 })

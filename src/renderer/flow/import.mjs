@@ -551,7 +551,7 @@ const comfyGroups = groups =>
   ).map((g, i) => ({ ...g, id: `g${i}` }))
 
 /** Onde ficam as bordas de um subgrafo: no lugar que o arquivo diz ou, sem ele, dos dois lados dos nós. @param {any} def @param {FlowNode[]} nodes @returns {FlowNode[]} */
-function endsOf(def, nodes) {
+export function endsOf(def, nodes) {
   const xs = nodes.map(n => n.position.x)
   const y = nodes.length ? Math.min(...nodes.map(n => n.position.y)) : 0
   const at = (/** @type {any} */ box, /** @type {number} */ x) => (Array.isArray(box) && Number.isFinite(box[0]) && Number.isFinite(box[1]) ? { x: box[0], y: box[1] } : { x, y })

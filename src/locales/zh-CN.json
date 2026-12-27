@@ -2220,6 +2220,8 @@
   "Subgraph": "子图",
   "A subgraph that contained itself was left out.": "已略去一个包含自身的子图。",
   "Open subgraph": "打开子图",
+  "Make a subgraph": "创建子图",
+  "Unpack subgraph": "解散子图",
   "Open subgraph {0}": "打开子图 {0}",
   "set outside the subgraph": "在外部设置",
   "Where you are in the workflow": "你在工作流中的位置",

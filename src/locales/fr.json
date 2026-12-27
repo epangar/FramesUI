@@ -2267,6 +2267,8 @@
   "Subgraph": "Sous-graphe",
   "A subgraph that contained itself was left out.": "Un sous-graphe qui se contenait lui-même a été laissé de côté.",
   "Open subgraph": "Ouvrir le sous-graphe",
+  "Make a subgraph": "Créer un sous-graphe",
+  "Unpack subgraph": "Défaire le sous-graphe",
   "Open subgraph {0}": "Ouvrir le sous-graphe {0}",
   "set outside the subgraph": "défini à l’extérieur",
   "Where you are in the workflow": "Où vous êtes dans le workflow",

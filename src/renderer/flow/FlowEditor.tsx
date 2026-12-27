@@ -67,6 +67,7 @@ import {
   SWITCH,
 } from './graph.mjs'
 import { flatten, importFlow, missingTypes, readFlowFile, reviveFlow, toFramesFile, type FlowGroup, type Imported } from './import.mjs'
+import { makeSub, openSub } from './fold.mjs'
 import { copySubs, IN, isEnd, putAt, reseed, subAt, usedSubs, withSubs, type Flow, type Graph, type Sub } from './subgraph.mjs'
 import { toApi, toWorkflow } from './export.mjs'
 import { templateModels } from '../../engine/templates.mjs'
@@ -1109,6 +1110,38 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
     setNodes(list => [{ ...group, selected: true }, ...list.map(n => ({ ...n, selected: false }))])
   }
 
+  /** Troca o plano da tela, com os `picked` selecionados. O que as execuções mostraram segue cada nó para o id novo (`moved`, já aberto). */
+  const replacePlane = (plane: Graph, subs: Sub[], picked: Set<string>, moved: [string, string][]) => {
+    const found = moved.flatMap(([from, to]) => [...book.live].filter(([k]) => k === from || k.startsWith(`${from}:`)).map(([k, v]): [string, Live] => [to + k.slice(from.length), v.status === 'running' ? { ...v, status: undefined } : v]))
+    for (const [id, live] of found) book.live.set(id, live)
+    const next = { ...book, flow: { ...book.flow, subs } }
+    const list = planeNodes(plane).map(n => ({ ...n, selected: picked.has(n.id) }))
+    setBook(next)
+    setNodes(dress(list, next))
+    setEdges(styled(catalogIn(base, next), list, plane.edges))
+  }
+  /** Os selecionados viram um subgrafo, no lugar deles. */
+  const foldSelected = () => {
+    const picked = realPicked()
+    if (!picked.some(isFrames)) return
+    commit()
+    const { nodes, edges } = now.current
+    const host = `n${Date.now().toString(36)}`
+    const { plane, sub } = makeSub({ nodes: plainNodes(nodes), edges: plainEdges(edges), groups: plainGroups(nodes) }, new Set(picked.map(n => n.id)), catalog, e => outType(catalog, nodes, e, edges), { id: crypto.randomUUID(), name: tr('Subgraph'), host })
+    const at = prefixOf(book.path)
+    replacePlane(plane, [...book.flow.subs, sub], new Set([host]), picked.map(n => [at + n.id, `${at}${host}:${n.id}`]))
+  }
+  /** O subgrafo se desfaz, e os nós de dentro voltam para este plano. */
+  const unfoldNode = (id: string) => {
+    const { nodes, edges } = now.current
+    const sub = book.flow.subs.find(s => s.id === nodes.filter(isFrames).find(n => n.id === id)?.data.type)
+    if (!sub) return
+    commit()
+    const { plane, ids } = openSub({ nodes: plainNodes(nodes), edges: plainEdges(edges), groups: plainGroups(nodes) }, id, sub, catalog)
+    const at = prefixOf(book.path)
+    replacePlane(plane, book.flow.subs, new Set(ids.values()), [...ids].map(([was, is]) => [`${at}${id}:${was}`, at + is]))
+  }
+
   // Duplo clique numa ligação: um ponto de passagem (reroute) no meio dela, para arrumar o caminho.
   const rerouteEdge = (e: React.MouseEvent, edge: Edge) => {
     commit()
@@ -1554,7 +1587,7 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
     const items: MenuItem[] = []
     // Set, Get e Primeiro disponível não vão ao motor: não rodam sozinhos.
     const runs = real.some(n => !catalog[n.data.type]?.virtual)
-    if (one && catalog[one.data.type]?.sub) items.push({ label: tr('Open subgraph'), run: () => ctx.enter(one.id) })
+    if (one && catalog[one.data.type]?.sub) items.push({ label: tr('Open subgraph'), run: () => ctx.enter(one.id) }, ...(one.data.mode ? [] : [{ label: tr('Unpack subgraph'), run: () => unfoldNode(one.id) }]))
     if (one) items.push(...(runs ? [{ label: tr('Run up to here'), run: () => void run(one.id) }] : []), { label: tr('Rename'), run: () => ctx.rename(one.id, true) })
     if (real.length)
       items.push(
@@ -1572,7 +1605,7 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
         { label: tr('Arrange in a column'), run: move('column') },
         'line',
       )
-    if (picked.some(isFrames)) items.push({ label: tr('Group'), keys: 'Ctrl+G', run: groupSelected })
+    if (picked.some(isFrames)) items.push({ label: tr('Group'), keys: 'Ctrl+G', run: groupSelected }, { label: tr('Make a subgraph'), keys: 'Ctrl+Shift+E', run: foldSelected })
     items.push(
       { label: tr('Copy'), keys: 'Ctrl+C', run: () => void copy() },
       { label: tr('Duplicate'), keys: 'Ctrl+D', run: () => void (copy() && paste({ x: 40, y: 40 })) },
@@ -1582,7 +1615,7 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
   }
 
   // Atalhos: Ctrl+Enter executa; Ctrl+Z/Y desfaz e refaz; Ctrl+C/X/V/D copia, recorta, cola e duplica;
-  // Ctrl+A seleciona tudo; Ctrl+G agrupa; Ctrl+B pula e Ctrl+M silencia nós; Ctrl+O abre; Ctrl+S salva; "/" abre a busca de nós.
+  // Ctrl+A seleciona tudo; Ctrl+G agrupa; Ctrl+Shift+E faz um subgrafo; Ctrl+B pula e Ctrl+M silencia nós; Ctrl+O abre; Ctrl+S salva; "/" abre a busca de nós.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = !!(e.target as HTMLElement).closest('input, textarea, select')
@@ -1604,6 +1637,7 @@ function Editor({ catalog: base, models, onSaved, incoming, onIncomingDone, onNe
       else if (mod && k === 'd') copy() && paste({ x: 40, y: 40 })
       else if (mod && k === 'a') selectAll()
       else if (mod && k === 'g') groupSelected()
+      else if (mod && e.shiftKey && k === 'e') foldSelected()
       else if (mod && k === 'b') toggleMode(4)
       else if (mod && k === 'm') toggleMode(2)
       else if (e.altKey && k === 'c') toggleCollapse()

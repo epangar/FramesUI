@@ -111,13 +111,14 @@ export function withSubs(catalog, subs, open) {
 /**
  * Os nós e ligações com cada subgrafo aberto no lugar do nó dele. O id de um nó de dentro leva o caminho: "12:7". O subgrafo pulado ou
  * silenciado fica inteiro, com os tipos das portas, e `runnable` o trata como qualquer nó.
- * @param {FlowNode[]} nodes @param {FlowEdge[]} edges @param {Sub[]} subs @returns {{ nodes: FlowNode[], edges: FlowEdge[] }}
+ * @param {FlowNode[]} nodes @param {FlowEdge[]} edges @param {Sub[]} subs @param {number} [depth] @param {string} [only] abre só este nó
+ * @returns {{ nodes: FlowNode[], edges: FlowEdge[] }}
  */
-export function unfold(nodes, edges, subs, depth = 0) {
+export function unfold(nodes, edges, subs, depth = 0, only) {
   const byId = new Map(subs.map(s => [s.id, s]))
   for (const host of nodes) {
     const sub = byId.get(host.type)
-    if (!sub || depth > MAX_DEPTH) continue
+    if (!sub || depth > MAX_DEPTH || (only && host.id !== only)) continue
     if (host.mode) {
       const io = { inputs: Object.fromEntries(sub.inputs.map(p => [p.name, p.type])), outputs: sub.outputs.map(p => p.type) }
       nodes = nodes.map(n => (n === host ? { ...n, io } : n))
