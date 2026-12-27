@@ -21,7 +21,7 @@ import { SPEAK_SECONDS, SPEAK_SIZES, SPEAK_TEMPLATE, speakPrompt, speakText } fr
 import { MUSIC_MODEL, MUSIC_SECONDS, MUSIC_TEMPLATE, SONG_LANGS, audioType, musicPrompt } from './engine/music.mjs'
 import { checkSetup, engineForced, engineId, engineKind, engineLabel, ENGINES, enginePaths, engineVersion, framesHome, gpuNames, install, installPlan, markSwitchFailed, NEED_GB, needsAside, preflight, rollbackEngine, switchBack } from './engine/install.mjs'
 import { appendLog, diagnosticText, readTail } from './engine/diagnostics.mjs'
-import { entryFromGraph, firstValue, graphInFile, graphOf, isVideoFile, keepParams, hasAlpha, markCleared, mayRecover, pngSize, readEntries, recoverCut, saveEntries, withTextOf, writeWhole } from './engine/history.mjs'
+import { entryFromGraph, firstValue, graphInFile, graphOf, isVideoFile, keepParams, hasAlpha, mayRecover, pngSize, readEntries, recoverCut, saveEntries, withTextOf, writeWhole } from './engine/history.mjs'
 import { parseCatalog } from './renderer/flow/graph.mjs'
 import { DEFAULT_SETTINGS, MEMORY, parseSettings } from './engine/settings.mjs'
 import { modelTitle, objectiveOf, rebrand, stageOf, summaryOf, templateModels } from './engine/templates.mjs'
@@ -52,13 +52,12 @@ import { anyObject, bool, bytes, createActions, fromArgs, int, list, num, obj, o
 import { addGuide, anyPeople, canGuide, CONTROL_KINDS, CONTROL_STRENGTH, CONTROL_TEMPLATES, controlDownload, controlFiles, controlOf, controlSize, guideNodes, MIN_STRENGTH, peoplePrompt, READER_FILES } from './engine/control.mjs'
 import { MAX_REFS, REF_KINDS, referencePrompt } from './engine/reference.mjs'
 import { EXPAND_ANCHORS, EXPAND_FORMATS, expandPlan, expandPrompt } from './engine/expand.mjs'
-import { CAROUSEL_VIDEO, VIDEO_SECONDS, videoFormat, videoText, withOverlay, CAROUSEL_FORMATS, carouselPrompt, carouselSystem, checkPrompt, checkSystem, MAX_LOGO, MAX_PANORAMA, MAX_SLIDES, MIN_SLIDES, PANORAMA_FILL, panoramaPrompt, readBrand, readCarousel, readCheck, slidePrompt, unsafeScene, withAiMark } from './engine/carousel.mjs'
+import { CAROUSEL_VIDEO, VIDEO_SECONDS, videoFormat, videoText, withOverlay, CAROUSEL_FORMATS, carouselPrompt, carouselSystem, checkPrompt, checkSystem, MAX_PANORAMA, MAX_SLIDES, MIN_SLIDES, PANORAMA_FILL, panoramaPrompt, readCarousel, readCheck, slidePrompt, unsafeScene } from './engine/carousel.mjs'
 import { CAROUSEL_TEMPLATES, templateOf, withTemplate } from './engine/carousel-templates.mjs'
 import { changePrompt, changeSystem, readChange } from './engine/filmchange.mjs'
 import { checkSensePrompt, checkSenseSystem, readSense, readSenseCheck, sensePrompt, senseSystem } from './engine/sense.mjs'
 import { endCast, endShot, endText, FINISH_ENCODERS, FINISH_MODELS, FINISH_VAE, finishStill, polishText, castText, checkFlawsPrompt, checkFlawsSystem, cloudSeconds, cloudSize, cloudText, filmCameras, filmsHere, fitClips, shotCost, shotPictures, checkPlacePrompt, checkPlaceSystem, checkProductPrompt, checkProductSystem, checkShotPrompt, checkShotSystem, checkStaysPrompt, checkStaysSystem, directorPrompt, directorSystem, DRIFT_NEGATIVE, FILM_FORMATS, filmSize, frameText, joinPrompt, keepSaved, LAST_FRAME, lastFramePrompt, MAX_ELEMENTS, MAX_FILM, MAX_SHOTS, MIN_FILM, motionText, mustStay, nobodyIn, placeCrop, placeText, readDirector, readElement, readFlawsCheck, readPlaceCheck, readShotCheck, readStaysCheck, SHEET_SIZE, productSystem, readProduct, readProductCheck, songBrief, soundText, stillPrompt, TRAITS } from './engine/director.mjs'
 import { isFight, lineSeconds, songAt, SPOKEN, STUDIO_KINDS, studioKind, studioOf } from './engine/studios.mjs'
-import { zipStore } from './engine/zip.mjs'
 import { GAN_FILE } from './engine/upscale.mjs'
 import { carryLight, LIGHT_FROM, LIGHT_NAMES, relightPrompt } from './engine/relight.mjs'
 import { BRAIN_INFO, brainGraph, EYES, REPLY_LANGS } from './engine/agent.mjs'
@@ -71,10 +70,11 @@ import { randomUUID } from 'node:crypto'
 import { mcpHost } from './engine/mcphost.mjs'
 import { agentHost } from './engine/agenthost.mjs'
 import { backupHost } from './engine/backuphost.mjs'
+import { carouselHost } from './engine/carouselhost.mjs'
 import { libraryHost } from './engine/libraryhost.mjs'
 import { linkHost } from './engine/linkhost.mjs'
 import { modelHost } from './engine/modelhost.mjs'
-import { restoreFiles } from './engine/recycle.mjs'
+import { trashHost } from './engine/trashhost.mjs'
 import { linkIn, readModel, readRecipe, SCHEME } from './engine/recipe.mjs'
 
 // Um Frames só: dois abertos seriam dois motores disputando a placa e o mesmo histórico. O segundo traz a janela do primeiro e sai.
@@ -1350,101 +1350,10 @@ action('frames:favorite', { name: 'history.favorite', description: 'Mark or unma
   return forScreen(list)
 })
 
-/** Para a Lixeira. O vídeo que acabou de sair da tela pode segurar o arquivo por um instante: tenta de novo antes de desistir. @param {string} file */
-async function toTrash(file) {
-  for (let tries = 0; ; tries++) {
-    try {
-      return await shell.trashItem(file)
-    } catch (err) {
-      if (tries >= 3 || !existsSync(file)) throw err
-      await new Promise(done => setTimeout(done, 300))
-    }
-  }
-}
-
-/**
- * O que saiu do Histórico desde a abertura, para o Desfazer: a entrada inteira (com o pedido ao motor, que a tela não tem) e se a
- * cópia da pasta de resultados foi junto. @type {Map<string, { entry: Entry, copy: boolean }>}
- */
-const binnedEntries = new Map()
-/** @param {Entry} entry @param {boolean} copy */
-const noteBinned = (entry, copy) => {
-  binnedEntries.delete(entry.file)
-  binnedEntries.set(entry.file, { entry, copy })
-  if (binnedEntries.size > 100_000) binnedEntries.delete(/** @type {string} */ (binnedEntries.keys().next().value))
-}
-
-// Manda um resultado para a Lixeira (dá para recuperar de lá). Só arquivos do histórico, só da pasta de saída.
-action('frames:trash', { name: 'history.trash', description: 'Send a result to the Recycle Bin and take it out of the history.', risk: 'destructive', args: ['file'], input: fileInput }, async ({ file }) => {
-  const name = path.basename(String(file))
-  const entry = readHistory().find(e => e.file === name)
-  if (!entry) throw new Error(tr('That result is no longer in the history.'))
-  await toTrash(outputFile(name))
-  noteBinned(entry, false)
-  const list = readHistory()
-  writeHistory(list, [name])
-  markCleared(historyFile)
-  return forScreen(list)
-})
-
 action('frames:screen-error', { name: 'app.screen-error', description: 'Log an error of the window.', risk: 'read', ui: true, args: ['...'], input: obj({ text: str(2000) }, ['text']) }, ({ text }) => writeLog(`Window error: ${text}`))
 
-// Vários de uma vez (Selecionar, no Histórico), em partes: a tela pede até MAX_TRASH por vez, para mostrar o andamento e poder parar.
-// copies: também a cópia na pasta de resultados da pessoa (entry.saved, do disco, nunca da tela). Um que falha não para os outros.
-const MAX_TRASH = 50
-action(
-  'frames:trash-many',
-  { name: 'history.trash-many', description: 'Send several results to the Recycle Bin and take them out of the history.', risk: 'destructive', ui: true, args: ['...'], input: obj({ files: list(str(300), MAX_TRASH), copies: bool }, ['files']) },
-  async ({ files, copies }) => {
-    const known = new Map(readHistory().map(e => [e.file, e]))
-    /** @type {string[]} */
-    const failed = []
-    /** @type {string[]} */
-    const removed = []
-    let kept = 0
-    for (const file of new Set(files.map((/** @type {string} */ f) => path.basename(f)))) {
-      const entry = known.get(file)
-      if (!entry) continue // já saiu do histórico
-      try {
-        await toTrash(outputFile(file))
-      } catch (err) {
-        writeLog(`History: could not delete a result: ${inEnglish(/** @type {Error} */ (err).message)}`)
-        failed.push(file)
-        continue
-      }
-      removed.push(file)
-      noteBinned(entry, false)
-      if (!copies || !entry.saved || !existsSync(entry.saved)) continue
-      try {
-        await toTrash(entry.saved)
-        noteBinned(entry, true)
-      } catch (err) {
-        writeLog(`Library: could not delete a copy: ${inEnglish(/** @type {Error} */ (err).message)}`)
-        kept++
-      }
-    }
-    writeHistory(readHistory(), removed)
-    markCleared(historyFile)
-    return { failed, kept }
-  },
-)
-
-// Desfazer: os arquivos voltam da Lixeira (recycle.mjs) e a entrada volta ao lugar dela no Histórico, com favorito e pedido.
-action(
-  'frames:trash-undo',
-  { name: 'history.trash-undo', description: 'Bring results just deleted back from the Recycle Bin to the history.', risk: 'create', ui: true, args: ['...'], input: obj({ files: list(str(300), 100_000) }, ['files']) },
-  ({ files }) => {
-    // O motor pode ter dado o mesmo nome a um resultado novo: o apagado fica na Lixeira, nunca por cima.
-    const wanted = [...new Set(files.map((/** @type {string} */ f) => path.basename(f)))].flatMap(f => binnedEntries.get(f) ?? []).filter(b => !existsSync(outputFile(b.entry.file)))
-    const back = restoreFiles(wanted.flatMap(b => [outputFile(b.entry.file), ...(b.copy && b.entry.saved ? [b.entry.saved] : [])]))
-    const entries = wanted.filter(b => back.has(outputFile(b.entry.file))).map(b => b.entry)
-    for (const e of entries) binnedEntries.delete(e.file)
-    const names = new Set(entries.map(e => e.file))
-    if (entries.length) writeHistory([...readHistory().filter(e => !names.has(e.file)), ...entries].sort((a, b) => (b.at || 0) - (a.at || 0)))
-    writeLog(`History: ${entries.length} of ${files.length} deleted results brought back.`)
-    return { back: entries.length, missing: files.length - entries.length, list: forScreen(readHistory()) }
-  },
-)
+// Apagar e desfazer (src/engine/trashhost.mjs).
+trashHost({ historyFile, readHistory, writeHistory, forScreen, outputFile, writeLog, action })
 
 // Backup (src/engine/backuphost.mjs).
 backupHost({
@@ -3200,15 +3109,8 @@ createAction(
 )
 
 // Carrossel para Instagram (src/engine/carousel.mjs): o modelo de texto local planeja os slides; cada slide é uma imagem do Klein
-// na fila, com a capa como referência de estilo; o documento (texto, ordem, legenda) fica em data/carousels, e o texto é
-// desenhado pela tela. Cada slide entra no Histórico como imagem comum, com carousel e slide.
-const carouselsDir = path.join(data, 'carousels')
-const carouselFile = (/** @type {unknown} */ id) => {
-  const name = String(id).replace(/[^\w-]/g, '').slice(0, 40)
-  if (!name) throw new Error(tr('Invalid request.'))
-  return path.join(carouselsDir, `${name}.json`)
-}
-
+// na fila, com a capa como referência de estilo; o documento (texto, ordem, legenda) fica em data/carousels (carouselhost.mjs), e o
+// texto é desenhado pela tela. Cada slide entra no Histórico como imagem comum, com carousel e slide.
 action(
   'frames:carousel-plan',
   {
@@ -4170,109 +4072,6 @@ action('frames:film-delete', { name: 'director.delete', description: 'Delete a f
   rmSync(filmFile(id), { force: true })
 })
 
-// O kit da marca (cores, tipografia e logo), o mesmo para todo carrossel, em data/carousel-brand.json. O logo vai junto como
-// data URL (PNG, JPEG ou WebP, até 1 MB): a tela desenha sem pedir arquivo nenhum.
-const brandFile = path.join(data, 'carousel-brand.json')
-action('frames:carousel-brand', { name: 'carousel.brand', description: 'The saved brand kit for carousels.', risk: 'read', ui: true, input: obj() }, () => {
-  if (!existsSync(brandFile)) return null
-  try {
-    return readBrand(JSON.parse(readFileSync(brandFile, 'utf8')))
-  } catch {
-    return null
-  }
-})
-action(
-  'frames:carousel-brand-save',
-  { name: 'carousel.save-brand', description: 'Save the brand kit for carousels.', risk: 'create', ui: true, args: ['...'], input: obj({ kit: anyObject }, ['kit']) },
-  ({ kit }) => {
-    if (typeof kit?.logo === 'string' && kit.logo.length > MAX_LOGO) throw new Error(tr('The logo is too large: use an image under 1 MB.'))
-    const clean = readBrand(kit)
-    writeWhole(brandFile, JSON.stringify(clean))
-    return clean
-  },
-)
-
-// O documento de cada carrossel: o que a tela precisa para abrir de novo (slides, texto, ordem, formato, legenda).
-action('frames:carousels', { name: 'carousel.list', description: 'The saved carousels, newest first.', risk: 'read', ui: true, input: obj() }, () => {
-  if (!existsSync(carouselsDir)) return []
-  return readdirSync(carouselsDir)
-    .filter(f => f.endsWith('.json'))
-    .flatMap(f => {
-      try {
-        return [JSON.parse(readFileSync(path.join(carouselsDir, f), 'utf8'))]
-      } catch {
-        return []
-      }
-    })
-    .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
-})
-action('frames:carousel-save', { name: 'carousel.save', description: 'Save a carousel document.', risk: 'create', ui: true, args: ['...'], input: obj({ doc: anyObject }, ['doc']) }, ({ doc }) => {
-  const json = JSON.stringify({ ...doc, at: Date.now() })
-  if (!doc?.id || json.length > 200_000) throw new Error(tr('Invalid request.'))
-  mkdirSync(carouselsDir, { recursive: true })
-  writeWhole(carouselFile(doc.id), json)
-})
-action('frames:carousel-delete', { name: 'carousel.delete', description: 'Delete a carousel document (its images stay in the history).', risk: 'destructive', ui: true, args: ['...'], input: obj({ id: str(40) }, ['id']) }, ({ id }) => {
-  rmSync(carouselFile(id), { force: true })
-})
-// Exportar: a tela desenha cada slide com o texto e manda os bytes; aqui viram 01.jpg… numa pasta que a pessoa escolhe, com a
-// legenda num arquivo de texto ao lado.
-action(
-  'frames:carousel-export',
-  {
-    name: 'carousel.export',
-    description: 'Save the finished slides (with their text) and the caption to a folder the person picks.',
-    risk: 'create',
-    ui: true,
-    args: ['...'],
-    input: obj({ title: str(80), slides: list(bytes, MAX_SLIDES), caption: str(3000), ext: oneOf(['jpg', 'png']), zip: bool, videos: list(obj({ at: int(0, MAX_SLIDES - 1), file: str(300) }, ['at', 'file']), MAX_SLIDES) }, ['title', 'slides']),
-  },
-  async ({ title, slides, caption = '', ext = 'jpg', zip = false, videos = [] }) => {
-    // A prova (verify:carousel) diz a pasta por FRAMES_TEST_EXPORT_DIR, sem a janela de escolher.
-    const forced = process.env.FRAMES_TEST_EXPORT_DIR
-    // A janela abre na pasta de resultados da pessoa, em Carrosséis (cada carrossel numa pasta com o título dele).
-    const shelf = path.join(libraryRoot(), tr('Carousels'))
-    if (!forced) mkdirSync(shelf, { recursive: true })
-    const pick = forced ? { canceled: false, filePaths: [forced] } : await dialog.showOpenDialog(/** @type {BrowserWindow} */ (win), { title: tr('Choose where to save the carousel'), defaultPath: shelf, properties: ['openDirectory', 'createDirectory'] })
-    if (pick.canceled || !pick.filePaths[0]) return null
-    // Nome de pasta que o Windows aceita: sem caracteres proibidos, sem só pontos e sem os nomes reservados (CON, NUL…).
-    const clean = String(title).replace(/[<>:"/\\|?*\x00-\x1f]/g, '').replace(/[. ]+$/, '').trim().slice(0, 60)
-    const name = !clean || /^\.+$/.test(clean) ? tr('Carousel') : /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(clean) ? `_${clean}` : clean
-    const kind = ext === 'png' ? 'png' : 'jpg'
-    // Cada JPEG sai com a marca de origem de IA (IPTC no XMP), que o Instagram lê para o rótulo: nunca sai sem ela.
-    // Slide em vídeo: o MP4 do Histórico (já com o texto) no lugar da imagem parada, com o mesmo número.
-    const known = new Map(readHistory().map(e => [e.file, e]))
-    /** @type {Map<number, string>} */
-    const clips = new Map()
-    for (const v of videos) {
-      const e = known.get(path.basename(String(v?.file)))
-      if (!e || e.kind !== 'video' || !existsSync(outputFile(e.file))) throw new Error(tr('That video is no longer in the history.'))
-      clips.set(Number(v.at), e.file)
-    }
-    const files = slides.map((/** @type {Uint8Array} */ b, /** @type {number} */ i) => {
-      const n = String(i + 1).padStart(2, '0')
-      const clip = clips.get(i)
-      if (clip) return { name: `${n}${path.extname(clip).toLowerCase()}`, data: new Uint8Array(readFileSync(outputFile(clip))) }
-      return { name: `${n}.${kind}`, data: kind === 'jpg' ? withAiMark(new Uint8Array(b)) : new Uint8Array(b) }
-    })
-    if (caption) files.push({ name: `${tr('caption')}.txt`, data: new TextEncoder().encode(caption) })
-    // Num arquivo só: o .zip com os slides e a legenda, para mandar ou subir de uma vez.
-    if (zip) {
-      let file = path.join(pick.filePaths[0], `${name}.zip`)
-      for (let n = 2; existsSync(file); n++) file = path.join(pick.filePaths[0], `${name} (${n}).zip`)
-      writeFileSync(file, zipStore(files))
-      if (!forced) shell.showItemInFolder(file)
-      return file
-    }
-    let dir = path.join(pick.filePaths[0], name)
-    for (let n = 2; existsSync(dir); n++) dir = path.join(pick.filePaths[0], `${name} (${n})`)
-    mkdirSync(dir, { recursive: true })
-    for (const f of files) writeFileSync(path.join(dir, f.name), f.data)
-    if (!forced) void shell.openPath(dir)
-    return dir
-  },
-)
-
 /** Primeiro nome livre na pasta de saída, no padrão do motor (Prefixo_00001_.ext). */
 const freeOutputName = (/** @type {string} */ prefix, /** @type {string} */ ext) => {
   for (let n = 1; ; n++) {
@@ -4575,6 +4374,9 @@ action('frames:batch-open', { name: 'batch.open', description: 'Open the folder 
 
 // Pasta de resultados (src/engine/libraryhost.mjs).
 const { libraryRoot, saveCopy } = libraryHost({ getWin: () => win, writeLog, readSettings, writeSettings, readHistory, writeHistory, outputFile, action })
+
+// Kit da marca, documentos e exportar do Carrossel (src/engine/carouselhost.mjs).
+carouselHost({ data, getWin: () => win, libraryRoot, readHistory, outputFile, action })
 
 /** Pastas de modelos: a do Frames e as de outras instalações (extra_model_paths.yaml, formato do motor). @param {string} folder */
 function modelDirs(folder) {
