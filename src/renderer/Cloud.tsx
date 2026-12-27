@@ -11,8 +11,8 @@ import { MAKER_ICONS } from './makerIcons'
 import { search } from './search'
 import { Hero } from './Stage'
 import type { CloudAccount, CloudModel, CloudPrice, CloudState, Entry } from './frames'
+import { message } from './message'
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 // A marca de quem fez, pelo começo do nome no OpenRouter (openai/gpt-image-2). Sem marca na lista, o ícone comum.
 const MAKERS: Record<string, string> = { openai: 'openai', google: 'google', 'black-forest-labs': 'bfl', bytedance: 'bytedance', 'bytedance-seed': 'bytedance', alibaba: 'alibaba', qwen: 'qwen', meta: 'meta', microsoft: 'microsoft', krea: 'krea', ideogram: 'ideogram', nvidia: 'nvidia', tencent: 'hunyuan', lightricks: 'lightricks' }

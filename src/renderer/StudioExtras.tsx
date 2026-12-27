@@ -8,8 +8,8 @@ import { src } from './Gallery'
 import { clock, MAX_AUDIO_MB, readSound } from './Sound'
 import { Chip, Picker } from './StudioKit'
 import type { Entry, FilmSong, StudioKind } from './frames.d.ts'
+import { message } from './message'
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const AUDIO = 'audio/mpeg,audio/wav,audio/x-wav,audio/flac,audio/ogg,audio/mp4,.mp3,.wav,.flac,.ogg,.opus,.m4a'
 
 export interface Product {

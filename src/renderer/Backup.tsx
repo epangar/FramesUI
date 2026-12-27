@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react'
 import { num, tr, trn } from '../i18n.mjs'
 import { confirmDelete } from './Confirm'
 import { size } from './fit'
+import { message } from './message'
 
 type State = { doing?: 'make' | 'restore'; pct: number; stopping?: boolean; done?: string; folder?: string }
 let state: State = { pct: 0 }
@@ -18,7 +19,6 @@ const subscribe = (l: () => void) => {
 }
 window.api.onBackupStep(s => state.doing && set({ ...state, pct: s.total ? Math.floor((s.done / s.total) * 100) : 100 }))
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const day = (at: number) => new Date(at).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 /** O que a busca de Ajustes procura em cada linha. */

@@ -16,6 +16,7 @@ import { Chip, reduced } from './StudioKit'
 import { FileButton } from './FileButton'
 import type { BrandKit, CarouselDoc, CarouselFormat, CarouselSlide, EditInfo, Entry, RefKind, SlideRole, TypeTheme } from './frames.d.ts'
 import { confirmDelete } from './Confirm'
+import { message } from './message'
 
 interface Props {
   history: Entry[]
@@ -350,7 +351,6 @@ export function Carousel({ history, klein, enqueue, leave, onResults, onDownload
 
   const setDoc = (next: CarouselDoc | null) => setWork(w => ({ ...w, doc: next, dirty: false }))
   const patchSlide = (i: number, change: Partial<CarouselSlide>) => editDoc(d => ({ ...d, slides: d.slides.map((s, k) => (k === i ? { ...s, ...change } : s)) }))
-  const message = (err: unknown) => (err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
   const byFile = useMemo(() => new Map(history.map(e => [e.file, e])), [history])
   const at = (file?: string) => (file ? (byFile.get(file)?.at ?? 0) : 0)
 
