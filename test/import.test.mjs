@@ -584,3 +584,42 @@ test('Use Everywhere sem a extensão: o que ela transmite vira ligação normal,
   const api = importFlow({ 1: { class_type: 'Seed Everywhere', inputs: { seed: 5 } }, 2: { class_type: 'Anything Everywhere', inputs: { anything: ['1', 0] } }, 3: { class_type: 'KSampler', inputs: { seed: ['1', 0] } } }, cat)
   assert.deepEqual([api.nodes.map(n => n.type).sort(), into(api, '3'), api.nodes.find(n => n.id === '1').values.value, api.warnings], [['KSampler', 'PrimitiveInt'], { seed: '1.0' }, 5, []])
 })
+
+test('campo de extensão que mudou de lugar desde que o fluxo foi salvo: cada valor vai para o campo dele', () => {
+  const node = (required, order) => ({ input: { required }, input_order: { required: order }, output: ['IMAGE'] })
+  const int = ['INT', { default: 1 }]
+  // Hoje: um campo novo no começo, e steps e size trocados de lugar.
+  const now = parseCatalog({ Far: node({ fresh: ['STRING', { default: 'novo' }], size: int, seed: ['INT', { default: 0 }], steps: int, mode: ['STRING', { default: 'padrão' }] }, ['fresh', 'size', 'seed', 'steps', 'mode']) })
+  const names = ['steps', 'seed', 'control_after_generate', 'size', 'mode']
+  const wv = [20, 7, 'randomize', 512, 'anime']
+  const open = (more, catalog = now) => importFlow({ nodes: [{ id: 1, type: 'Far', pos: [0, 0], inputs: [], outputs: [], widgets_values: wv, ...more }], links: [] }, catalog)
+  const right = { fresh: 'novo', size: 512, seed: 7, steps: 20, mode: 'anime' }
+  const inputs = names.filter(n => n !== 'control_after_generate').map(name => ({ name, type: '*', widget: { name }, link: null }))
+  // Os nomes do arquivo de hoje dizem só a ordem: o valor é o da lista, porque há ferramenta que troca só ela.
+  const named = Object.fromEntries(names.map((n, i) => [n, n === 'steps' ? 99 : wv[i]]))
+  for (const more of [{ widgets_values_named: named }, { inputs }]) {
+    const { values, random } = open(more).nodes[0]
+    assert.deepEqual([values, random], [right, ['seed']])
+    // A extensão instalada só depois de abrir o fluxo, e o arquivo do FramesUI no meio do caminho.
+    const { nodes, edges } = open(more, catalog)
+    const later = importFlow(JSON.parse(JSON.stringify(toFramesFile('x', nodes, edges))), now).nodes[0]
+    assert.deepEqual([later.values, later.random], [right, ['seed']])
+  }
+  // O nome do valor depois da seed varia.
+  assert.deepEqual(open({ widgets_values_named: { steps: 20, seed: 7, fixed: 'randomize', size: 512, mode: 'anime' } }).nodes[0].random, ['seed'])
+  // Campo que só mudou de nome: o valor é o do lugar dele.
+  const renamed = parseCatalog({ Far: node({ steps: int, seed: ['INT', { default: 0 }], size: int, style: ['STRING', { default: 'padrão' }] }, ['steps', 'seed', 'size', 'style']) })
+  assert.deepEqual(open({ widgets_values_named: named }, renamed).nodes[0].values, { steps: 20, seed: 7, size: 512, style: 'anime' })
+  // Lista que não cobre todos os valores não diz nada: fica a posição, como antes.
+  assert.equal(open({ inputs: inputs.slice(1) }).nodes[0].values.fresh, 20)
+})
+
+test('seed que não avisa do valor extra: o ComfyUI guarda do mesmo jeito, e o campo seguinte não pega "randomize"', () => {
+  const now = parseCatalog({ Noise: { input: { required: { seed: ['INT', { default: 1 }], noise: ['STRING', { default: '' }], other: ['INT', { default: 1, control_after_generate: false }], last: ['STRING', { default: '' }] } }, output: ['IMAGE'] } })
+  const open = wv => importFlow({ nodes: [{ id: 1, type: 'Noise', pos: [0, 0], widgets_values: wv }], links: [] }, now)
+  const { nodes, edges } = open([5, 'randomize', 'a', 2, 'b'])
+  assert.deepEqual([nodes[0].values, nodes[0].random], [{ seed: 5, noise: 'a', other: 2, last: 'b' }, ['seed']])
+  assert.deepEqual(toWorkflow(nodes, edges, [], now).nodes[0].widgets_values, [5, 'randomize', 'a', 2, 'b'])
+  // Arquivo exportado pelo FramesUI de antes, sem esse valor.
+  assert.deepEqual(open([5, 'a', 2, 'b']).nodes[0].values, { seed: 5, noise: 'a', other: 2, last: 'b' })
+})

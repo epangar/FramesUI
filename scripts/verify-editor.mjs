@@ -329,6 +329,30 @@ try {
   fail(history().length === before + 1, 'A imagem que passou pelo Set e pelo Get deveria estar no Histórico.')
   console.log('Set e Get: abrem sem a extensão, e a imagem chega pelo nome.')
 
+  // ---- Campos que mudaram de lugar no nó desde que o fluxo foi salvo, e seed que não avisa do valor extra: cada valor no campo dele
+  const shown = (/** @type {string} */ id, /** @type {string} */ name) => js(`[...document.querySelectorAll('${node(id)} .fnode-field')].find(f => f.querySelector('span')?.innerText.trim() === '${name}')?.querySelector('input, select, textarea')?.value`)
+  await drop('campos.json', {
+    nodes: [
+      ui(1, 'EmptyImage', [0, 0], { outputs: [{ name: 'IMAGE', type: 'IMAGE', links: [1] }], widgets_values: [3355647, 192, 256, 1], widgets_values_named: { color: 3355647, height: 192, width: 256, batch_size: 1 } }),
+      ui(2, 'SaveImage', [380, 0], { inputs: [{ name: 'images', type: 'IMAGE', link: 1 }], widgets_values: ['Frames'] }),
+      ui(3, 'Save3DAdvanced', [0, 300], { mode: 4, widgets_values: ['3d/x', '', 640, 480], widgets_values_named: { filename_prefix: '3d/x', viewport_state: '', width: 640, height: 480 } }),
+      ui(4, 'TrainLoraNode', [380, 300], { mode: 4, widgets_values: [1, 1, 16, 0.0005, 8, 'AdamW', 'MSE', 77, 'randomize', 'bf16'] }),
+    ],
+    links: [[1, 1, 0, 2, 0, 'IMAGE']],
+    groups: [],
+    version: 0.4,
+  })
+  await waitFor('fluxo com campos trocados', `document.querySelectorAll('.react-flow__node').length === 4 && !!document.querySelector('${node('4')} input')`, 15)
+  await sleep(700)
+  await app.shot('editor-campos')
+  const read = { width: await shown('1', 'largura'), height: await shown('1', 'altura'), w3d: await shown('3', 'largura'), h3d: await shown('3', 'altura'), seed: await shown('4', 'seed'), dtype: await shown('4', 'training dtype') }
+  fail(JSON.stringify(read) === JSON.stringify({ width: '256', height: '192', w3d: '640', h3d: '480', seed: '77', dtype: 'bf16' }), `Valor no campo errado: ${JSON.stringify(read)}`)
+  const made = history().length
+  await run()
+  await done()
+  fail(history().length === made + 1, 'O fluxo com os campos trocados deveria rodar.')
+  console.log('Campos trocados de lugar e seed sem aviso: cada valor no campo dele, e o fluxo roda.')
+
   // ---- Seed, Any Switch e Power Lora Loader da rgthree: viram nós do motor, e o silenciado dá a vez ao seguinte
   await drop('rgthree.json', {
     nodes: [

@@ -17,6 +17,8 @@ Drag it into the **Workflow** tab, or press <kbd>Ctrl</kbd> + <kbd>O</kbd>. Thes
 
 Subgraphs open as normal nodes. Notes, reroutes, Set and Get nodes and skipped or muted nodes open as they were, and so do the names and colors you gave to nodes, collapsed nodes and seeds set to `randomize`.
 
+An update can add, move or remove fields of a node. When the file says which field each value belongs to, as the ones saved by recent ComfyUI versions do, every value goes to its own field, and a field that did not exist yet starts at its default.
+
 If the open workflow has changes, the file opens in a new tab.
 
 ## If nodes are missing

@@ -16,7 +16,7 @@ import { rebrand } from '../../engine/templates.mjs'
  * io: o que veio no arquivo do nó que o motor não tem: os tipos das portas (pulado, ele ainda passa a entrada adiante), quais
  * entradas são campos, os valores e as propriedades (o pacote dele), para nada se perder ao salvar e valer quando ele for instalado.
  * @typedef {{ id: string, type: string, position: { x: number, y: number }, values: Record<string, unknown>, mode?: number,
- *   io?: { inputs: Record<string, string>, outputs: string[], fields?: string[], widgets?: unknown, properties?: unknown } } & import('./look.mjs').Look} FlowNode
+ *   io?: { inputs: Record<string, string>, outputs: string[], fields?: string[], widgets?: unknown, names?: string[], properties?: unknown } } & import('./look.mjs').Look} FlowNode
  * @typedef {{ id: string, source: string, sourceHandle: string, target: string, targetHandle: string }} FlowEdge
  * @typedef {Record<string, { class_type: string, inputs: Record<string, unknown> }>} Prompt
  */
@@ -66,7 +66,9 @@ function parseInput(name, optional, spec) {
     const max = clamp(opts.max)
     const step = typeof opts.step === 'number' ? opts.step : type === 'INT' ? 1 : 0.01
     // control_after_generate: o editor do ComfyUI guarda um valor extra logo depois ("randomize"), que precisa ser pulado ao importar.
-    return { ...base, widget: { kind: type === 'INT' ? 'int' : 'float', accepts: type, default: clamp(opts.default) ?? min ?? 0, min, max, step, control: !!opts.control_after_generate } }
+    // Inteiro chamado seed ganha esse valor lá mesmo quando o nó não pede.
+    const control = !!(opts.control_after_generate ?? (type === 'INT' && (name === 'seed' || name === 'noise_seed')))
+    return { ...base, widget: { kind: type === 'INT' ? 'int' : 'float', accepts: type, default: clamp(opts.default) ?? min ?? 0, min, max, step, control } }
   }
   if (type === 'STRING') return { ...base, widget: { kind: 'text', accepts: 'STRING', default: prefix(opts.default), multiline: !!opts.multiline } }
   if (type === 'BOOLEAN') return { ...base, widget: { kind: 'bool', accepts: 'BOOLEAN', default: !!opts.default } }

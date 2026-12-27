@@ -85,7 +85,7 @@ export function readFlowFile(name, bytes) {
 /**
  * @typedef {{ id: string, origin_id: string, origin_slot: number, target_id: string, target_slot: number, type?: string }} Link
  * @typedef {{ id: string, type: string, title?: string, color?: string, flags?: { collapsed?: boolean }, pos?: any, size?: any, mode?: number, inputs?: { name: string, label?: string, localized_name?: string, type?: string, link?: unknown, widget?: unknown }[],
- *   outputs?: { name: string, label?: string, type?: string }[], widgets_values?: unknown, properties?: any, overrides?: Record<string, unknown> }} UiNode
+ *   outputs?: { name: string, label?: string, type?: string }[], widgets_values?: unknown, widgets_values_named?: unknown, properties?: any, overrides?: Record<string, unknown> }} UiNode
  */
 
 /** @param {any[] | undefined} links @param {string} prefix @returns {Link[]} */
@@ -321,25 +321,65 @@ function simplify(nodes, links, catalog, warnings) {
   return { nodes, links }
 }
 
+const CONTROL = 'control_after_generate'
+const CONTROL_WORDS = ['fixed', 'increment', 'decrement', 'randomize']
+
+/**
+ * De que campo é cada valor de widgets_values, quando o arquivo diz: a lista só tem a ordem, e a extensão pode ter mudado os campos desde
+ * que o fluxo foi salvo. Do arquivo com nomes sai só a ordem: ferramenta que troca um valor costuma trocar só o da lista.
+ * @param {UiNode} n @returns {string[] | undefined}
+ */
+function namesOf({ widgets_values: wv, widgets_values_named: named, inputs }) {
+  if (!Array.isArray(wv)) return
+  const keys = named && typeof named === 'object' ? Object.keys(named) : []
+  if (keys.length && keys.length === wv.length) return keys
+  // Sem os nomes, as entradas do nó, que nos arquivos de antes disso já listam todos os campos. Só quando a conta fecha: nos mais antigos
+  // aparecem só alguns, e a lista fora de ordem (o campo revelado antes do combo dele) não serve.
+  const fields = (inputs ?? []).filter(i => i.widget).map(i => i.name)
+  let extra = wv.length - fields.length
+  /** @type {string[]} */
+  const names = []
+  for (const f of fields) {
+    if (fields.indexOf(f.slice(0, f.lastIndexOf('.'))) > fields.indexOf(f)) return
+    names.push(f)
+    if (extra > 0 && /(^|[._])seed$/.test(f) && CONTROL_WORDS.includes(wv[names.length])) {
+      names.push(CONTROL)
+      extra--
+    }
+  }
+  return fields.length && !extra ? names : undefined
+}
+
+/** Todos os campos que um nó pode ter, com os de cada opção. @param {import('./graph.mjs').InputDef[]} inputs @returns {string[]} */
+const fieldNames = inputs => inputs.flatMap(i => [i.name, ...Object.values(i.dynamic ?? {}).flatMap(fieldNames)])
+
 /**
  * Os campos de um nó a partir do que o ComfyUI guarda (widgets_values), e as seeds que ele sorteia a cada execução.
- * @param {import('./graph.mjs').NodeDef} def @param {unknown} wv
+ * @param {import('./graph.mjs').NodeDef} def @param {unknown} wv @param {string[]} [names] de quem é cada valor (`namesOf`)
  * @returns {{ values: Record<string, unknown>, random: string[] }}
  */
-function readWidgets(def, wv) {
+function readWidgets(def, wv, names) {
   const values = defaultValues(def)
   /** @type {string[]} */
   const random = []
   if (Array.isArray(wv)) {
     // Na ordem dos campos, entrando nos campos revelados por cada combo dinâmico logo depois dele.
     // Depois de uma seed vem o "controle após gerar" ("randomize"), que não vai ao motor.
+    // Com os nomes, cada campo pega o valor dele. O que não está no arquivo pega o da vez se ninguém mais é dono (campo que mudou de nome);
+    // senão é campo novo, e fica no padrão.
+    const known = names && new Set(fieldNames(def.inputs))
+    const taken = (/** @type {number} */ k) => !!names && (known?.has(names[k]) || names[k].includes(CONTROL))
+    // Fluxo salvo sem esse valor depois da seed (por outra ferramenta): o que vem ali já é do campo seguinte.
+    const control = (/** @type {number} */ k) => !(names && known?.has(names[k])) && (wv[k] == null || typeof wv[k] === 'boolean' || CONTROL_WORDS.includes(wv[k]))
     let i = 0
     /** @param {import('./graph.mjs').InputDef[]} list */
     const walk = list => {
       for (const input of list) {
-        if (input.widget && i < wv.length) {
+        const at = names?.indexOf(input.name) ?? -1
+        if (input.widget && (at >= 0 || (i < wv.length && !taken(i)))) {
+          if (at >= 0) i = at
           values[input.name] = wv[i++]
-          if (input.widget.control && wv[i++] === 'randomize') random.push(input.name)
+          if (input.widget.control && control(i) && wv[i++] === 'randomize') random.push(input.name)
         }
         if (input.dynamic) walk(input.dynamic[String(values[input.name] ?? input.widget?.default)] ?? [])
       }
@@ -365,7 +405,7 @@ export function revive(n, catalog) {
   const def = catalog[n.type]
   if (!def || !n.io) return n
   const { io, ...rest } = n
-  const { values, random } = readWidgets(def, io.widgets)
+  const { values, random } = readWidgets(def, io.widgets, io.names)
   return { ...rest, values: cleanPrefix({ ...values, ...n.values }), ...(random.length ? { random } : {}) }
 }
 
@@ -420,7 +460,8 @@ export function fromWorkflow(workflow, catalog) {
   const nodes = ui.map(n => {
     const def = catalog[n.type]
     if (!def) missing.add(n.type)
-    const { values, random } = def ? readWidgets(def, n.widgets_values) : { values: {}, random: [] }
+    const names = namesOf(n)
+    const { values, random } = def ? readWidgets(def, n.widgets_values, names) : { values: {}, random: [] }
     Object.assign(values, n.overrides)
     cleanPrefix(values)
     const pos = Array.isArray(n.pos) ? n.pos : n.pos ? [n.pos[0], n.pos[1]] : [0, 0]
@@ -432,7 +473,7 @@ export function fromWorkflow(workflow, catalog) {
     const mode = (n.mode === 2 && n.type !== 'SetNode') || (n.mode === 4 && n.type !== 'SetNode' && n.type !== 'GetNode') ? { mode: n.mode } : {}
     // Nó que o motor não tem: guarda o que o arquivo diz dele (`io` em graph.mjs).
     const ins = (n.inputs ?? []).filter(i => i.name)
-    const io = def ? {} : { io: { inputs: Object.fromEntries(ins.map(i => [i.name, String(i.type ?? '*')])), outputs: (n.outputs ?? []).map(o => String(o.type ?? '*')), fields: ins.filter(i => i.widget).map(i => i.name), widgets: n.widgets_values, properties: n.properties } }
+    const io = def ? {} : { io: { inputs: Object.fromEntries(ins.map(i => [i.name, String(i.type ?? '*')])), outputs: (n.outputs ?? []).map(o => String(o.type ?? '*')), fields: ins.filter(i => i.widget).map(i => i.name), widgets: n.widgets_values, ...(names ? { names } : {}), properties: n.properties } }
     return { id: String(n.id), type: n.type, position: { x: Number(pos[0]) || 0, y: Number(pos[1]) || 0 }, values, ...mode, ...io, ...look }
   })
 
