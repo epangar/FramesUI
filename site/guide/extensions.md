@@ -46,7 +46,7 @@ Image Saver goes online: it asks civitai.com about the models in the workflow, s
 An extension is a program, and it runs with your permissions. So FramesUI only installs the ones on this list, each in a version whose code was reviewed, and:
 
 - checks the code every time the engine starts, and does not load it if something changed;
-- does not let the installation change your card's PyTorch;
+- installs only the exact library files of a fixed list, checked by their SHA-256, and never replaces a library the engine already has, PyTorch included;
 - undoes everything if a step fails.
 
 If the engine does not start with an extension, FramesUI starts without it and tells you.

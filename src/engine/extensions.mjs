@@ -182,19 +182,26 @@ export function requirementsOf(dir) {
   return lines
 }
 
-// O que nunca muda: PyTorch e o que vem com ele (ROCm, AMD, NVIDIA, triton), numpy e qualquer pacote de versão local (+rocm...).
-const PROTECTED = /^(torch|torchvision|torchaudio|numpy|triton|pytorch-triton.*|rocm.*|amd-.*|nvidia-.*)$/i
+/** O nome de uma biblioteca no jeito do uv: "Color_Matcher>=0.6" é color-matcher. @param {string} line */
+const libName = line => (/^[A-Za-z0-9._-]+/.exec(line)?.[0] ?? '').replace(/[._-]+/g, '-').toLowerCase()
 
-/** Travas para o instalador de bibliotecas: versão exata de cada pacote protegido. @param {string} freeze */
-export function protectedPins(freeze) {
-  return freeze
-    .split(/\r?\n/)
-    .map(l => l.trim())
-    .filter(l => {
-      const m = /^([A-Za-z0-9._-]+)==(\S+)$/.exec(l)
-      return !!m && (PROTECTED.test(m[1]) || m[2].includes('+'))
-    })
-    .join('\n')
+/**
+ * As bibliotecas de uma extensão, com a versão exata e o sha256 de cada uma, inclusive das que vêm junto (libs/<id>.txt, feito por
+ * scripts/extension-libs.mjs). Nenhuma: a extensão não pede biblioteca, ou saiu da lista e não liga mais.
+ * @param {string} id @returns {string[]}
+ */
+export function lockedLibraries(id) {
+  const file = new URL(`./libs/${encodeURIComponent(id)}.txt`, import.meta.url)
+  return existsSync(file) ? readFileSync(file, 'utf8').trim().split(/\r?\n(?=\S)/) : []
+}
+
+/**
+ * O que falta instalar: o que o Python do motor já tem fica como está, então o PyTorch, o numpy e o resto do motor nunca são trocados.
+ * @param {string} id @param {string} freeze
+ */
+export function missingLibraries(id, freeze) {
+  const has = new Set(freeze.split(/\r?\n/).map(libName))
+  return lockedLibraries(id).filter(l => !has.has(libName(l)))
 }
 
 /** Roda um comando e devolve a saída. @param {string} cmd @param {string[]} args @param {NodeJS.ProcessEnv} env */
@@ -223,14 +230,12 @@ async function pythonTools(home, log) {
       writeFileSync(file, snapshot)
       await run(uv, ['pip', 'sync', '--python', python, file], { log, env })
     },
-    /** Instala as bibliotecas de uma extensão sem mexer nas protegidas. @param {string[]} reqs @param {string} pins */
-    install: async (reqs, pins) => {
-      if (!reqs.length) return
+    /** Instala só estas, conferindo o sha256 de cada arquivo; nada é compilado aqui nem escolhido na hora. @param {string[]} libs */
+    install: async libs => {
+      if (!libs.length) return
       const req = path.join(work, 'pedido.txt')
-      const lock = path.join(work, 'travas.txt')
-      writeFileSync(req, reqs.join('\n'))
-      writeFileSync(lock, pins)
-      await run(uv, ['pip', 'install', '--python', python, '-r', req, '--constraint', lock], { log, env })
+      writeFileSync(req, libs.join('\n'))
+      await run(uv, ['pip', 'install', '--python', python, '--no-deps', '--require-hashes', '--only-binary', ':all:', '-r', req], { log, env })
     },
   }
 }
@@ -278,7 +283,10 @@ export async function installExtension(home, id, { log, step, hosts = [HOST], fe
     const [inner] = readdirSync(unpack)
     const src = path.join(unpack, inner ?? '')
     if (!inner || packDigest(src) !== ext.digest) throw new Error(tr('The downloaded code is not the version FramesUI reviewed. Nothing was installed.'))
-    const reqs = requirementsOf(src)
+    // Biblioteca pedida que não está na lista conferida: a lista ficou para trás do código (scripts/extension-libs.mjs).
+    const known = lockedLibraries(ext.id).map(libName)
+    const stray = requirementsOf(src).find(l => !known.includes(libName(l)))
+    if (stray) throw new Error(tr('The extension asks for a non-standard library: "{0}".', stray))
 
     mkdirSync(nodes, { recursive: true })
     rmSync(dest, { recursive: true, force: true }) // pasta antiga fora do estado: dá lugar à versão revisada
@@ -286,7 +294,7 @@ export async function installExtension(home, id, { log, step, hosts = [HOST], fe
     placed = true
 
     step(tr('Installing libraries'))
-    await tools.install(reqs, protectedPins(before))
+    await tools.install(missingLibraries(ext.id, before))
   } catch (err) {
     // Volta ao estado de antes: sem a pasta nova e com as bibliotecas exatamente como estavam.
     if (placed) rmSync(dest, { recursive: true, force: true })
@@ -306,7 +314,7 @@ export async function installExtension(home, id, { log, step, hosts = [HOST], fe
 /**
  * Remove uma extensão: apaga a pasta, volta as bibliotecas do motor à foto de antes da primeira extensão
  * e reinstala só as bibliotecas das que continuam.
- * @param {string} home @param {string} id @param {{ log: (line: string) => void, step: (text: string) => void, tools?: { restore: (s: string) => Promise<void>, install: (reqs: string[], pins: string) => Promise<void> } }} opts
+ * @param {string} home @param {string} id @param {{ log: (line: string) => void, step: (text: string) => void, tools?: { restore: (s: string) => Promise<void>, install: (libs: string[]) => Promise<void> } }} opts
  */
 export async function removeExtension(home, id, { log, step, tools: given }) {
   byId(id)
@@ -324,8 +332,7 @@ export async function removeExtension(home, id, { log, step, tools: given }) {
   const tools = given ?? (await pythonTools(home, log))
   await tools.restore(original)
   for (const other of Object.keys(state.installed)) {
-    const dir = path.join(nodes, other)
-    if (existsSync(dir)) await tools.install(requirementsOf(dir), protectedPins(original))
+    if (existsSync(path.join(nodes, other))) await tools.install(missingLibraries(other, original))
   }
   writeLibs(work, presentIds(home))
 }
@@ -419,7 +426,7 @@ export function noteLibraries(home) {
 /**
  * Depois de atualizar o motor: foto nova das bibliotecas (o Python novo ainda está limpo) e as bibliotecas de cada
  * extensão instalada de volta, com o PyTorch travado. A versão só é gravada no fim.
- * @param {string} home @param {{ log: (line: string) => void, tools?: { freeze: () => Promise<string>, restore: (s: string) => Promise<void>, install: (reqs: string[], pins: string) => Promise<void> } }} opts
+ * @param {string} home @param {{ log: (line: string) => void, tools?: { freeze: () => Promise<string>, restore: (s: string) => Promise<void>, install: (libs: string[]) => Promise<void> } }} opts
  */
 export async function restoreLibraries(home, { log, tools: given }) {
   const { nodes, work } = paths(home)
@@ -445,7 +452,7 @@ export async function restoreLibraries(home, { log, tools: given }) {
   } else clean = await tools.freeze() // Python novo (outra versão ou o outro motor pela primeira vez): ainda limpo
   saveBase(home, clean, pendingOf(now))
   const present = presentIds(home)
-  for (const id of present) await tools.install(requirementsOf(path.join(nodes, id)), protectedPins(clean))
+  for (const id of present) await tools.install(missingLibraries(id, clean))
   saveBase(home, clean)
   writeLibs(work, present)
 }

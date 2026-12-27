@@ -4,7 +4,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
-import { protectedPins } from '../src/engine/extensions.mjs'
 import { enginePaths, ensureUv, framesHome } from '../src/engine/install.mjs'
 import { launch, sleep } from './cdp.mjs'
 
@@ -47,7 +46,7 @@ try {
   }
 
   await waitFor('motor ligado', '!!document.querySelector(".foot .ready")', 600)
-  const pinsBefore = protectedPins(await freeze())
+  const libsBefore = (await freeze()).split(/\r?\n/)
   const baseNodes = await nodeCount()
   await openExtensions()
   if ((await state()) !== 'Não instalada') throw new Error(`Comece com a KJNodes não instalada (está "${await state()}").`)
@@ -70,9 +69,10 @@ try {
   const run = await js(`window.api.runFlow({ 1: { class_type: 'StringConstant', inputs: { string: 'olá Frames' } }, 2: { class_type: 'PreviewAny', inputs: { source: ['1', 0] } } }, { run: 'ext' + Date.now() })`)
   console.log('nó da KJNodes executado:', run.ok ? `ok em ${run.seconds}s` : run.message)
   if (!run.ok) throw new Error('O nó da KJNodes não executou.')
-  const pinsAfter = protectedPins(await freeze())
-  console.log('PyTorch e família depois de instalar:', pinsAfter === pinsBefore ? 'iguais' : 'MUDARAM')
-  if (pinsAfter !== pinsBefore) throw new Error('A instalação mexeu no PyTorch ou nos pacotes protegidos.')
+  const libsAfter = (await freeze()).split(/\r?\n/)
+  const changed = libsBefore.filter(l => !libsAfter.includes(l))
+  console.log('bibliotecas do motor depois de instalar:', changed.length ? 'MUDARAM' : 'iguais')
+  if (changed.length) throw new Error(`A instalação mexeu nas bibliotecas do motor: ${changed.join(', ')}`)
 
   // Editor: fluxo com nó do GGUF (não instalado) pede a extensão e leva à tela com o aviso.
   await js('document.querySelectorAll(".top .tabs button")[2].click()')

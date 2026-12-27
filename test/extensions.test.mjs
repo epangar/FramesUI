@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { baseFor, EXTENSIONS, extensionArgs, extensionsFor, librariesStale, openPack, packUrl, removeExtension, restoreLibraries, packDigest, protectedPins, requirementsOf, startWithExtensions } from '../src/engine/extensions.mjs'
+import { baseFor, EXTENSIONS, extensionArgs, extensionsFor, librariesStale, openPack, lockedLibraries, missingLibraries, packUrl, removeExtension, restoreLibraries, packDigest, requirementsOf, startWithExtensions } from '../src/engine/extensions.mjs'
 import { tar } from '../src/engine/install.mjs'
 
 // Estes casos usam as pastas do ComfyUI (engine, extensions). Sem a chave, o motor viria do disco de quem roda (fase 5);
@@ -65,13 +65,31 @@ test('bibliotecas pedidas: só nome e versão; link, git, índice e opção do p
   }
 })
 
-test('travas: PyTorch, ROCm, AMD, NVIDIA, triton, numpy e versão local ficam na versão exata; o resto pode mudar', () => {
-  const freeze = ['torch==2.13.0+rocm10.0.0', 'torchvision==0.28.0+rocm10.0.0', 'numpy==2.5.3', 'pillow==12.3.0', 'rocm-sdk-core==10.0.0',
-    'amd-torch-device-gfx1201==2.13.0+rocm10.0.0', 'nvidia-cudnn-cu12==9.1.0', 'triton==3.2.0', 'algo-local==1.0+meu', 'safetensors==0.6.2'].join('\n')
-  assert.deepEqual(protectedPins(freeze).split('\n'), [
-    'torch==2.13.0+rocm10.0.0', 'torchvision==0.28.0+rocm10.0.0', 'numpy==2.5.3', 'rocm-sdk-core==10.0.0',
-    'amd-torch-device-gfx1201==2.13.0+rocm10.0.0', 'nvidia-cudnn-cu12==9.1.0', 'triton==3.2.0', 'algo-local==1.0+meu',
-  ])
+test('bibliotecas travadas: versão exata e sha256 em todas, a mesma versão em toda extensão, só de extensão da lista', () => {
+  const files = readdirSync(new URL('../src/engine/libs/', import.meta.url)).map(f => f.replace(/\.txt$/, ''))
+  assert.ok(files.includes('ComfyUI-KJNodes') && files.includes('ComfyUI-GGUF'))
+  /** @type {Record<string, string>} */
+  const versions = {}
+  for (const id of files) {
+    assert.ok(EXTENSIONS.some(e => e.id === id), `${id} saiu da lista`)
+    const libs = lockedLibraries(id)
+    assert.ok(libs.length, id)
+    for (const l of libs) {
+      assert.match(l, /^[a-z0-9-]+==[\w.]+( ; [^\n\\]+)? \\\n( {4}--hash=sha256:[0-9a-f]{64}( \\)?(\n|$))+$/, `${id}: ${l.slice(0, 60)}`)
+      const [name, version] = l.split(/==| /)
+      assert.equal(versions[name] ??= version, version, `${name} em duas versões`)
+      assert.doesNotMatch(name, /^(torch|triton|rocm|amd-|nvidia-)/)
+    }
+  }
+  assert.deepEqual(lockedLibraries('ComfyUI-Logic'), [])
+  assert.deepEqual(lockedLibraries('../extensions'), [])
+})
+
+test('instalar biblioteca: só o que falta; o que o motor já tem fica, em qualquer versão e escrita', () => {
+  const names = (/** @type {string} */ freeze) => missingLibraries('ComfyUI-KJNodes', freeze).map(l => l.split('==')[0])
+  const all = names('')
+  assert.ok(all.includes('numpy') && all.includes('pillow') && all.includes('color-matcher'))
+  assert.deepEqual(names('torch==2.13.0+rocm10.0.0\r\nnumpy==1.0\nPillow==9.0\nColor_Matcher==0.1\n'), all.filter(n => !['numpy', 'pillow', 'color-matcher'].includes(n)))
 })
 
 test('motor liga só as extensões ligadas cujo código bate com o revisado; o resto fica desligado', () => {

@@ -5,7 +5,7 @@
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { EXTENSIONS, protectedPins } from '../src/engine/extensions.mjs'
+import { EXTENSIONS } from '../src/engine/extensions.mjs'
 import { ENGINES, enginePaths, engineVersion, ensureUv, framesHome } from '../src/engine/install.mjs'
 import { LANGS } from '../src/i18n.mjs'
 import { launch, sleep } from './cdp.mjs'
@@ -256,7 +256,7 @@ try {
   await shot('packs-8-detalhe')
   fail(JSON.stringify(await nodesOf(DETAIL)) === JSON.stringify([...detail.nodes].sort()), `Os nós da Detail Daemon não são os da lista: ${await nodesOf(DETAIL)}`)
   const added = pip('freeze').split(/\r?\n/).filter(l => l && !libs.split(/\r?\n/).includes(l))
-  fail(added.some(l => l.startsWith('matplotlib==')) && libs.split(/\r?\n/).every(l => pip('freeze').includes(l)) && protectedPins(pip('freeze')) === protectedPins(libs), `Instalar a Detail Daemon mexeu no que já havia: ${added}`)
+  fail(added.some(l => l.startsWith('matplotlib==')) && libs.split(/\r?\n/).every(l => pip('freeze').includes(l)), `Instalar a Detail Daemon mexeu no que já havia: ${added}`)
   const curve = { detail_amount: 1, start: 0.2, end: 0.8, bias: 0.5, exponent: 1, start_offset: 0, end_offset: 0, fade: 0, smooth: true }
   const drawn = await run({
     1: { class_type: 'ManualSigmas', inputs: { sigmas: '1, 0.8, 0.6, 0.4, 0.2, 0' } },
@@ -351,7 +351,7 @@ try {
   await shot('packs-10-salvar')
   fail(JSON.stringify(await nodesOf(SAVER)) === JSON.stringify([...saver.nodes].sort()), `Os nós da Image Saver não são os da lista: ${await nodesOf(SAVER)}`)
   const withSaver = pip('freeze').split(/\r?\n/).filter(l => l && !withDetail.split(/\r?\n/).includes(l))
-  fail(withSaver.length === 1 && withSaver[0].startsWith('piexif==') && protectedPins(pip('freeze')) === protectedPins(libs), `Instalar a Image Saver mexeu no que já havia: ${withSaver}`)
+  fail(withSaver.length === 1 && withSaver[0].startsWith('piexif==') && libs.split(/\r?\n/).every(l => pip('freeze').includes(l)), `Instalar a Image Saver mexeu no que já havia: ${withSaver}`)
   const about = { positive: 'a red fox, 日本 é', negative: 'blurry', seed_value: 7, steps: 9, cfg: 1.5, sampler_name: 'euler', scheduler_name: 'karras' }
   const file = (/** @type {string} */ extension, extra = {}) => ({ class_type: 'Image Saver Simple', inputs: { images: ['1', 0], filename: 'prova-%seed-%steps', path: '', extension, lossless_webp: true, quality_jpeg_or_webp: 95, optimize_png: false, embed_workflow: true, save_workflow_as_json: false, metadata: ['2', 0], ...extra } })
   const source = {
