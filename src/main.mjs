@@ -2,7 +2,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, Notification, powerSaveBlocker, protocol, safeStorage, session, shell } from 'electron'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { copyFile, readFile, rename, rm } from 'node:fs/promises'
-import { copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
@@ -27,11 +27,11 @@ import { DEFAULT_SETTINGS, MEMORY, parseSettings } from './engine/settings.mjs'
 import { modelTitle, objectiveOf, rebrand, stageOf, summaryOf, templateModels } from './engine/templates.mjs'
 import { nodesToRun, phaseOf, tally } from './engine/progress.mjs'
 import { limitOf } from './engine/licenses.mjs'
-import { adjustImage, branchSkips, cardKinds, cardSwaps, forCard, IMAGE_SIZES, IMAGE_TEMPLATES, imagePrompt, LICENSE_NOTES, LIGHTER, lighterSwaps, OLD_IMAGE_TEMPLATES, readyTemplate, REAL_SIZES, rightVersions, swapFiles, usedModels } from './engine/image.mjs'
+import { adjustImage, branchSkips, cardKinds, cardSwaps, forCard, IMAGE_SIZES, IMAGE_TEMPLATES, imagePrompt, LICENSE_NOTES, lighterSwaps, OLD_IMAGE_TEMPLATES, readyTemplate, REAL_SIZES, rightVersions, swapFiles, usedModels } from './engine/image.mjs'
 import { appPrompt, appSpec } from './engine/app.mjs'
 import { blendPatch, bounds, changedMask, cropPaint, EDIT_ENCODER_TEMPLATE, EDIT_ENCODERS, EDIT_MODEL, EDIT_SIZES, EDIT_STEPS, EDIT_TEMPLATE, editPlan, editPrompt, fadeEdges, findEdit, KLEIN_MODEL, KLEIN_VAE, over, paintedPatch, pastePrompt, roomAround, shrinks } from './engine/edit.mjs'
 import { backdropPrompt, BACKDROPS, fillBlur } from './engine/backdrop.mjs'
-import { rangeOf, freeName, libraryPath } from './engine/library.mjs'
+import { rangeOf, freeName } from './engine/library.mjs'
 import { letteringPrompt, MAX_LETTERING, MAX_TRIES, readPrompt, readSystem, readText, textScore } from './engine/lettering.mjs'
 import { CUTOUT_MODEL, CUTOUT_TEMPLATE, cutoutPrompt } from './engine/cutout.mjs'
 import { PICK_MODEL, PICK_SIZE, PICK_TOOL, pickPrompt as objectPrompt, subjectPrompt } from './engine/select.mjs'
@@ -62,7 +62,7 @@ import { zipStore } from './engine/zip.mjs'
 import { GAN_FILE } from './engine/upscale.mjs'
 import { carryLight, LIGHT_FROM, LIGHT_NAMES, relightPrompt } from './engine/relight.mjs'
 import { BRAIN_INFO, brainGraph, EYES, REPLY_LANGS } from './engine/agent.mjs'
-import { extraModelDirs, fileObjective } from './engine/models.mjs'
+import { extraModelDirs } from './engine/models.mjs'
 import { frameOf, framePrompt, encodeGif, gifTiming, LOOP_FORMATS, LOOP_SIZES, loopPrompt, loopSize, videoSeconds } from './engine/animation.mjs'
 import { cutFilm, cutPrompt, cutsIn, editSeconds, hasMontage, measurePrompt, readFacts } from './engine/montage.mjs'
 import { canEdit, framesNodes, withFramesCrop } from './engine/framesnodes.mjs'
@@ -71,7 +71,9 @@ import { randomUUID } from 'node:crypto'
 import { mcpHost } from './engine/mcphost.mjs'
 import { agentHost } from './engine/agenthost.mjs'
 import { backupHost } from './engine/backuphost.mjs'
+import { libraryHost } from './engine/libraryhost.mjs'
 import { linkHost } from './engine/linkhost.mjs'
+import { modelHost } from './engine/modelhost.mjs'
 import { restoreFiles } from './engine/recycle.mjs'
 import { linkIn, readModel, readRecipe, SCHEME } from './engine/recipe.mjs'
 
@@ -206,34 +208,6 @@ function addHistory(entries) {
 }
 /** Quantas vezes a página foi carregada nesta janela. */
 let loads = 0
-
-// Pasta de resultados da pessoa (src/engine/library.mjs). As provas usam uma pasta à parte (FRAMES_TEST_LIBRARY), para não encher
-// a pasta Imagens de quem roda.
-const libraryRoot = () => process.env.FRAMES_TEST_LIBRARY || readSettings().library || path.join(app.getPath('pictures'), 'FramesUI')
-const kindNames = () => ({ image: tr('Images'), video: tr('Videos'), gif: tr('GIFs'), audio: tr('Audio') })
-/**
- * Copia um resultado para a pasta da pessoa: um link do Windows no mesmo disco (não ocupa espaço), uma cópia em outro.
- * Devolve onde ficou, ou null se o arquivo do resultado não está mais no disco ou a pasta não aceita.
- * @param {Entry} e
- */
-function saveCopy(e) {
-  const from = outputFile(e.file)
-  if (!existsSync(from)) return null
-  try {
-    const want = libraryPath(libraryRoot(), e, { names: kindNames(), byMonth: readSettings().byMonth })
-    const to = freeName(want, existsSync)
-    mkdirSync(path.dirname(to), { recursive: true })
-    try {
-      linkSync(from, to)
-    } catch {
-      copyFileSync(from, to)
-    }
-    return to
-  } catch (err) {
-    writeLog(`Library: could not save a result: ${inEnglish(err instanceof Error ? err.message : String(err))}`)
-    return null
-  }
-}
 
 /** @type {BrowserWindow | undefined} */
 let win
@@ -4599,53 +4573,8 @@ action('frames:batch-open', { name: 'batch.open', description: 'Open the folder 
   await shell.openPath(batch.to)
 })
 
-// Pasta de resultados: onde fica, salvar automaticamente, separar por mês, trocar de pasta, salvar um resultado e organizar os antigos.
-action('frames:library', { name: 'library.info', description: 'Where results are saved, and whether each one is saved there automatically.', risk: 'read', ui: true, input: obj() }, () => {
-  const s = readSettings()
-  return { folder: libraryRoot(), custom: !!s.library, auto: s.autoSave, byMonth: s.byMonth, unsaved: readHistory().filter(e => !(e.saved && existsSync(e.saved))).length }
-})
-action('frames:set-library', { name: 'library.set', description: 'Turn automatic saving or one folder per month on or off, or go back to the default folder.', risk: 'system', ui: true, args: ['...'], input: obj({ auto: bool, byMonth: bool, reset: bool }) }, ({ auto, byMonth, reset }) => {
-  const s = readSettings()
-  writeSettings({ ...s, ...(auto !== undefined ? { autoSave: !!auto } : {}), ...(byMonth !== undefined ? { byMonth: !!byMonth } : {}), ...(reset ? { library: '' } : {}) })
-})
-action('frames:library-pick', { name: 'library.pick', description: 'Choose the folder (or disk) where results are saved.', risk: 'system', ui: true, input: obj() }, async () => {
-  const pick = await dialog.showOpenDialog(/** @type {BrowserWindow} */ (win), { title: tr('Choose where to save your results'), defaultPath: libraryRoot(), properties: ['openDirectory', 'createDirectory'] })
-  if (pick.canceled || !pick.filePaths[0]) return null
-  writeSettings({ ...readSettings(), library: pick.filePaths[0] })
-  writeLog('Library: folder changed.')
-  return pick.filePaths[0]
-})
-action('frames:library-open', { name: 'library.open', description: 'Open the results folder in Windows Explorer.', risk: 'read', ui: true, input: obj() }, async () => {
-  mkdirSync(libraryRoot(), { recursive: true })
-  await shell.openPath(libraryRoot())
-})
-/** Grava no Histórico onde ficou a cópia de cada resultado salvo agora. @param {Map<string, string>} saved */
-const noteSaved = saved => writeHistory(readHistory().map(e => (saved.has(e.file) ? { ...e, saved: saved.get(e.file) } : e)))
-action('frames:save-result', { name: 'library.save', description: 'Save one result from the history to the results folder.', risk: 'create', ui: true, args: ['name'], input: obj({ name: str(300) }, ['name']) }, ({ name }) => {
-  const entry = readHistory().find(e => e.file === path.basename(String(name)))
-  if (!entry) throw new Error(tr('That image is no longer in the history.'))
-  if (entry.saved && existsSync(entry.saved)) return entry.saved
-  const to = saveCopy(entry)
-  if (!to) throw new Error(tr('Could not save in the results folder. Choose another folder in Settings.'))
-  noteSaved(new Map([[entry.file, to]]))
-  return to
-})
-// Os resultados de antes (ou feitos com o salvar automático desligado) vão para a pasta de uma vez.
-action('frames:save-all', { name: 'library.save-all', description: 'Save every result of the history that is not in the results folder yet.', risk: 'create', ui: true, input: obj() }, () => {
-  /** @type {Map<string, string>} */
-  const saved = new Map()
-  for (const e of [...readHistory()].reverse()) {
-    if (e.saved && existsSync(e.saved)) continue
-    const to = saveCopy(e)
-    if (to) saved.set(e.file, to)
-  }
-  if (saved.size) noteSaved(saved)
-  writeLog(`Library: saved ${saved.size} earlier results.`)
-  return saved.size
-})
-
-// Página Modelos: tudo o que o motor enxerga no disco, por pasta, com tamanho e onde está.
-const MODEL_FOLDERS = ['checkpoints', 'diffusion_models', 'unet', 'loras', 'text_encoders', 'clip', 'vae', 'upscale_models', 'controlnet', 'model_patches', 'clip_vision', 'background_removal', 'geometry_estimation', 'detection', 'frame_interpolation', 'optical_flow', 'latent_upscale_models', 'embeddings']
+// Pasta de resultados (src/engine/libraryhost.mjs).
+const { libraryRoot, saveCopy } = libraryHost({ getWin: () => win, writeLog, readSettings, writeSettings, readHistory, writeHistory, outputFile, action })
 
 /** Pastas de modelos: a do Frames e as de outras instalações (extra_model_paths.yaml, formato do motor). @param {string} folder */
 function modelDirs(folder) {
@@ -4655,93 +4584,8 @@ function modelDirs(folder) {
   return [...dirs, ...extraModelDirs(readFileSync(yaml, 'utf8'), folder).map(dir => ({ dir, own: false }))]
 }
 
-action('frames:model-files', { name: 'models.files', description: 'Every model file the engine sees, by folder, with size, owner folder and which workflows use it.', risk: 'read', input: obj() }, async () => {
-  await boot()
-  if (!engine) throw new Error(tr('The engine is not running.'))
-  // Quais arquivos são de qual modelo atual da aba Imagem (para "Usar" e para o nome amigável) e quais fluxos usam cada um.
-  const all = await loadTemplates()
-  const images = all.filter(t => IMAGE_TEMPLATES.includes(t.name))
-  const have = await installed(all.flatMap(t => t.models.map(m => m.directory)))
-  const known = await knownNodes()
-  // Modelo da aba Imagem está pronto com os arquivos que ela usa, mesmo sem os extras do fluxo inteiro.
-  const filesOf = (/** @type {Template} */ t) => {
-    try {
-      return images.includes(t) ? imageFiles(t, known) : t.models
-    } catch {
-      return t.models // este motor não monta mais o fluxo no modo simples
-    }
-  }
-  const ready = (/** @type {Template} */ t) => filesOf(t).every(m => have.get(m.directory)?.has(m.name))
-  // O motor trata unet como diffusion_models e clip como text_encoders: mesma pasta para comparar.
-  const same = (/** @type {string} */ a, /** @type {string} */ b) => {
-    const norm = (/** @type {string} */ d) => (/** @type {Record<string, string>} */ ({ unet: 'diffusion_models', clip: 'text_encoders' }))[d] ?? d
-    return norm(a) === norm(b)
-  }
-  const usable = await imageCheckpoints(engine.url)
-  const out = []
-  for (const folder of MODEL_FOLDERS) {
-    const res = await fetch(`${engine.url}/models/${encodeURIComponent(folder)}`)
-    if (!res.ok) continue
-    for (const name of /** @type {string[]} */ (await res.json())) {
-      const found = modelDirs(folder).map(d => ({ ...d, file: path.join(d.dir, name) })).find(d => existsSync(d.file))
-      const base = path.basename(name)
-      // Versão leve (LIGHTER) ganha o nome do modelo inteiro: o Klein fp8 do Editar é o FLUX.2 Klein 4B, não "Flux 2 Klein 4b Fp8".
-      const full = Object.keys(LIGHTER).find(k => LIGHTER[k].file === base)
-      const tpl = images.find(t => t.models.some(m => m.name === base || m.name === full))
-      const users = all.filter(t => t.models.some(m => m.name === base && same(m.directory, folder)))
-      const main = tpl && folder !== 'text_encoders' && folder !== 'vae'
-      out.push({
-        folder,
-        name,
-        bytes: found ? statSync(found.file).size : 0,
-        own: !!found?.own,
-        use: folder === 'checkpoints' ? (usable.includes(name) ? 'ckpt' : null) : main ? `tpl:${tpl.name}` : null,
-        // O mesmo nome da aba Imagem e da legenda; sem fluxo da lista, a interface usa o nome do arquivo.
-        title: main ? tpl.model : null,
-        // Para que serve, pelos fluxos que o usam (a página Modelos agrupa por isso).
-        objective: READER_FILES.includes(base) ? 'tools' : fileObjective(folder, users.map(t => t.objective)),
-        // A capa do fluxo que o usa: a arte dele na página Modelos (peça compartilhada por vários fluxos não tem uma cara só).
-        art: folder === 'text_encoders' || folder === 'vae' ? null : (tpl && main ? [tpl, ...users] : users).map(t => `${t.name}-1.webp`).filter(f => thumbFiles().has(f)).map(f => `frames://template/${encodeURIComponent(f)}`)[0] ?? null,
-        usedBy: [...users.map(t => t.title), ...(CONTROL_KINDS.some(k => controlFiles(k).some(f => f.name === base)) ? [tr('Guide from a photo')] : [])],
-        // Fluxos com tudo baixado que param de funcionar sem este arquivo.
-        breaks: users.filter(ready).map(t => t.title),
-      })
-    }
-  }
-  return out
-})
-
-// Remove um modelo da pasta do Frames (arquivo apagado de vez; a interface confirma antes). Outras instalações não.
-action(
-  'frames:model-remove',
-  { name: 'models.remove', description: 'Delete a model file from the FramesUI folder for good (other installs are never touched).', risk: 'destructive', args: ['folder', 'name'], input: obj({ folder: oneOf(MODEL_FOLDERS), name: str(500) }, ['folder', 'name']) },
-  async ({ folder, name }) => {
-  if (!MODEL_FOLDERS.includes(String(folder))) throw new Error(tr('Unknown model folder.'))
-  const dir = path.join(data, 'models', String(folder))
-  const file = path.resolve(dir, String(name))
-  if (!file.startsWith(dir + path.sep) || !existsSync(file)) throw new Error(tr('That model is not in the FramesUI folder.'))
-  if (jobs.size) throw new Error(tr('Wait for the generation to finish before removing models.'))
-  // No Windows, modelo carregado pelo motor fica travado: pede para ele soltar os modelos da memória antes.
-  if (engine) await fetch(`${engine.url}/free`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ unload_models: true, free_memory: true }) }).catch(() => {})
-  try {
-    rmSync(file)
-  } catch {
-    throw new Error(tr('The engine is still using that model. Try again in a few seconds.'))
-  }
-  // O motor guarda a lista de modelos: lê de novo.
-  catalog = undefined
-  // Com o motor dormindo, liga: a página lê os arquivos por ele logo em seguida.
-  const info = await boot().catch(() => null)
-  if (info && engine) info.models = await imageCheckpoints(engine.url)
-  return info
-  },
-)
-
-action('frames:models-folder', { name: 'models.folder', description: 'Open the checkpoints or LoRAs folder in Windows Explorer.', risk: 'read', ui: true, args: ['kind'], input: obj({ kind: oneOf(['checkpoints', 'loras']) }) }, async ({ kind }) => {
-  const folder = path.join(data, 'models', kind === 'loras' ? 'loras' : 'checkpoints')
-  mkdirSync(folder, { recursive: true })
-  await shell.openPath(folder)
-})
+// Página Modelos (src/engine/modelhost.mjs).
+modelHost({ data, getEngine: () => engine, boot, loadTemplates, installed, knownNodes, imageFiles, imageCheckpoints, thumbFiles, modelDirs, jobs, dropCatalog: () => (catalog = undefined), action })
 
 // A receita ou o modelo que chegou por um link (recipe.mjs), entregue uma vez só.
 action('frames:recipe-take', { name: 'app.recipe', description: 'The recipe or model that arrived by link, once.', risk: 'read', ui: true, input: obj() }, () => {
