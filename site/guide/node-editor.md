@@ -74,18 +74,4 @@ To take a workflow to ComfyUI, click **Export**:
 
 ## Shortcuts
 
-| Shortcut | What it does |
-|---|---|
-| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | Run, or join the queue |
-| <kbd>/</kbd> or double-click | Search for a node |
-| <kbd>Ctrl</kbd> + <kbd>Z</kbd> / <kbd>Y</kbd> | Undo / redo |
-| <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> / <kbd>D</kbd> | Copy / cut / paste / duplicate |
-| <kbd>Ctrl</kbd> + <kbd>A</kbd> | Select all |
-| <kbd>Ctrl</kbd> + <kbd>G</kbd> | Group |
-| <kbd>Ctrl</kbd> + <kbd>B</kbd> | Skip or unskip |
-| <kbd>Ctrl</kbd> + <kbd>M</kbd> | Mute or unmute |
-| <kbd>Alt</kbd> + <kbd>C</kbd> | Collapse or expand |
-| Right-click | Open the menu |
-| Double-click a line | Add a reroute |
-| <kbd>Shift</kbd> + drag | Select an area |
-| <kbd>Ctrl</kbd> + <kbd>O</kbd> / <kbd>S</kbd> | Open / save |
+See [Node editor shortcuts](./shortcuts#node-editor) for the keyboard and mouse controls.

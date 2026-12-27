@@ -47,6 +47,7 @@ export default defineConfig({
           { text: 'Install', link: '/guide/install' },
           { text: 'Your first image', link: '/guide/first-image' },
           { text: 'Your first video', link: '/guide/first-video' },
+          { text: 'Keyboard shortcuts', link: '/guide/shortcuts' },
           { text: 'What runs on your card', link: '/guide/your-card' },
           { text: 'On an AMD card', link: '/guide/amd' },
           { text: 'FramesUI and ComfyUI', link: '/guide/framesui-and-comfyui' },
