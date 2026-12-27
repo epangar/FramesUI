@@ -622,4 +622,10 @@ test('seed que não avisa do valor extra: o ComfyUI guarda do mesmo jeito, e o c
   assert.deepEqual(toWorkflow(nodes, edges, [], now).nodes[0].widgets_values, [5, 'randomize', 'a', 2, 'b'])
   // Arquivo exportado pelo FramesUI de antes, sem esse valor.
   assert.deepEqual(open([5, 'a', 2, 'b']).nodes[0].values, { seed: 5, noise: 'a', other: 2, last: 'b' })
+  // Nesse arquivo, o sim ou não depois da seed é do campo; nos primeiros do ComfyUI, com um número a seguir, é o valor extra.
+  const flag = parseCatalog({ Flag: { input: { required: { seed: ['INT', {}], enabled: ['BOOLEAN', {}], amount: ['INT', { default: 1 }] } }, output: [] } })
+  const read = (type, wv, from) => importFlow({ nodes: [{ id: 1, type, pos: [0, 0], widgets_values: wv }], links: [] }, from).nodes[0].values
+  assert.deepEqual(read('Flag', [5, true, 9], flag), { seed: 5, enabled: true, amount: 9 })
+  assert.deepEqual(read('Flag', [5, 'fixed', true, 9], flag), { seed: 5, enabled: true, amount: 9 })
+  assert.equal(read('KSampler', [5, true, 30, 7, 'euler', 'normal', 1], catalog).steps, 30)
 })

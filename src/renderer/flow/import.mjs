@@ -369,17 +369,19 @@ function readWidgets(def, wv, names) {
     // senão é campo novo, e fica no padrão.
     const known = names && new Set(fieldNames(def.inputs))
     const taken = (/** @type {number} */ k) => !!names && (known?.has(names[k]) || names[k].includes(CONTROL))
-    // Fluxo salvo sem esse valor depois da seed (por outra ferramenta): o que vem ali já é do campo seguinte.
-    const control = (/** @type {number} */ k) => !(names && known?.has(names[k])) && (wv[k] == null || typeof wv[k] === 'boolean' || CONTROL_WORDS.includes(wv[k]))
+    // Fluxo salvo sem esse valor depois da seed (pelo FramesUI de antes ou por outra ferramenta): o que vem ali já é do campo seguinte.
+    // No começo do ComfyUI ele era sim ou não: vale quando o campo seguinte não é desse tipo.
+    const control = (/** @type {number} */ k, /** @type {import('./graph.mjs').InputDef | undefined} */ next) =>
+      !(names && known?.has(names[k])) && (CONTROL_WORDS.includes(wv[k]) || (typeof wv[k] === 'boolean' && next?.widget?.kind !== 'bool'))
     let i = 0
     /** @param {import('./graph.mjs').InputDef[]} list */
     const walk = list => {
-      for (const input of list) {
+      for (const [n, input] of list.entries()) {
         const at = names?.indexOf(input.name) ?? -1
         if (input.widget && (at >= 0 || (i < wv.length && !taken(i)))) {
           if (at >= 0) i = at
           values[input.name] = wv[i++]
-          if (input.widget.control && control(i) && wv[i++] === 'randomize') random.push(input.name)
+          if (input.widget.control && control(i, list.slice(n + 1).find(f => f.widget)) && wv[i++] === 'randomize') random.push(input.name)
         }
         if (input.dynamic) walk(input.dynamic[String(values[input.name] ?? input.widget?.default)] ?? [])
       }
