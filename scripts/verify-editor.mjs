@@ -377,7 +377,7 @@ try {
   await run()
   await done()
   await waitFor('a imagem do segundo no resultado', `!!document.querySelector('${node('4')} img')`, 10)
-  fail(history().length === before + 2, 'A imagem do Primeiro disponível deveria estar no Histórico.')
+  fail(history().length === made + 2, 'A imagem do Primeiro disponível deveria estar no Histórico.')
   // Pular e voltar pelo teclado: o nó que veio pulado de um arquivo precisa ter volta.
   const skip = async () => {
     await js(`document.querySelector('${node('3')} header').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
