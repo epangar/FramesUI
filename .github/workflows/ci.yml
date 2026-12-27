@@ -35,6 +35,38 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # O app de verdade, aberto com um motor de mentira (scripts/fake-engine.cjs): sem placa, motor nem modelo. Passa pelas páginas e gera
+  # uma imagem do pedido ao Histórico. Os prints ficam como anexo, também quando reprova.
+  screens:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - if: runner.os == 'Windows'
+        run: npm run verify:smoke
+      # O Ubuntu do GitHub não tem tela e barra o isolamento do Chromium: uma tela virtual, e a regra solta só nesta máquina.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          xvfb-run -a -s "-screen 0 1920x1080x24" npm run verify:smoke
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screens-${{ matrix.os }}
+          path: .verify/*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
   installer:
     if: github.event_name != 'pull_request'
     needs: test

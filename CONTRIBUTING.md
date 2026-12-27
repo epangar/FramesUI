@@ -26,9 +26,12 @@ The first start installs the engine in a data folder outside the repository and 
 npm run typecheck
 npm test
 npm run build
+npm run verify:smoke
 ```
 
-GitHub runs these three on Windows and Linux for every pull request. The `verify*` and `eval*` scripts open the real app and need the engine, models and a card. **You are not expected to run them:** say in the pull request what you could not test, and the maintainer runs the rest.
+The last one opens the real app with a stand-in engine, goes through every page and makes one image that is always the same picture. It takes about two minutes and leaves screenshots in `.verify/`.
+
+GitHub runs these four on Windows and Linux for every pull request, and keeps the screenshots for 7 days. The other `verify*` scripts and the `eval*` ones need the engine, models and a card. **You are not expected to run them:** say in the pull request what you could not test, and the maintainer runs the rest.
 
 ## Pull requests
 

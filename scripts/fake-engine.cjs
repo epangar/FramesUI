@@ -1,0 +1,73 @@
+// O motor de mentira das provas que rodam sem placa, sem motor e sem modelo (verify:smoke, também no GitHub): responde ao app como o de
+// verdade, com o catálogo que os testes já usam, e "gera" sempre a mesma figura. O app liga este arquivo como ligaria o main.py
+// (fake-home.mjs o põe no lugar dele), então a instalação conferida, o processo, a porta, a fila e o WebSocket são os caminhos reais.
+const { createHash } = require('node:crypto')
+const { copyFileSync, existsSync, readdirSync, readFileSync } = require('node:fs')
+const http = require('node:http')
+const path = require('node:path')
+
+const arg = name => process.argv[process.argv.indexOf(name) + 1]
+const data = arg('--base-directory')
+const catalog = JSON.parse(readFileSync(path.join(__dirname, 'catalog.json'), 'utf8'))
+const figure = path.join(__dirname, 'figure.png')
+const outputs = {}
+const clients = new Map()
+let count = 0
+
+/** Um aviso ao app, num quadro de texto do WebSocket (os daqui são pequenos). */
+const tell = (id, type, info) => {
+  const text = Buffer.from(JSON.stringify({ type, data: info }))
+  const head = text.length < 126 ? Buffer.from([0x81, text.length]) : Buffer.from([0x81, 126, text.length >> 8, text.length & 255])
+  clients.get(id)?.write(Buffer.concat([head, text]))
+}
+
+const wait = ms => new Promise(r => setTimeout(r, ms))
+async function run(id, client, prompt) {
+  for (const [node, { class_type }] of Object.entries(prompt)) {
+    tell(client, 'executing', { node, prompt_id: id })
+    if (/Sampler(?!Select)/.test(class_type)) for (let value = 1; value <= 4; value++) {
+      await wait(150)
+      tell(client, 'progress', { value, max: 4, node, prompt_id: id })
+    }
+    if (!/^SaveImage/.test(class_type)) continue
+    const filename = `Frames_${String(++count).padStart(5, '0')}_.png`
+    copyFileSync(figure, path.join(data, 'output', filename))
+    ;(outputs[id] ??= {})[node] = { images: [{ filename, subfolder: '', type: 'output' }] }
+  }
+  tell(client, 'execution_success', { prompt_id: id })
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost')
+  const [, first, second = ''] = url.pathname.split('/').map(decodeURIComponent)
+  const json = (body, status = 200) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+  if (first === 'system_stats') return json({ system: {}, devices: [{ name: 'cuda:0 NVIDIA GeForce RTX 5070 Ti : native', vram_total: 16 * 2 ** 30, vram_free: 15 * 2 ** 30 }] })
+  if (first === 'object_info') return json(second ? { [second]: catalog[second] } : catalog)
+  if (first === 'queue') return json({ queue_running: [], queue_pending: [] })
+  if (first === 'history') return json(outputs[second] ? { [second]: { outputs: outputs[second] } } : {})
+  if (first === 'models') {
+    const dir = path.join(data, 'models', path.basename(second))
+    return json(existsSync(dir) ? readdirSync(dir) : [])
+  }
+  if (first === 'view') return res.end(readFileSync(path.join(data, 'output', path.basename(url.searchParams.get('filename')))))
+  if (first === 'free') return json({})
+  if (first === 'prompt') {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const { prompt, client_id } = JSON.parse(body)
+    const id = `fake-${Date.now()}`
+    json({ prompt_id: id, node_errors: {} })
+    return run(id, client_id, prompt)
+  }
+  // O que falta aqui aparece no registro do app, em vez de passar por resposta vazia.
+  console.log(`fake engine: no answer for ${req.method} ${url.pathname}`)
+  json({}, 404)
+})
+server.on('upgrade', (req, socket) => {
+  const id = new URL(req.url, 'http://localhost').searchParams.get('clientId')
+  const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+  clients.set(id, socket)
+  socket.on('error', () => {}).on('data', () => {}).on('close', () => clients.delete(id))
+})
+server.listen(Number(arg('--port')), '127.0.0.1')
