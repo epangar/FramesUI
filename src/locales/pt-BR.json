@@ -471,7 +471,6 @@
   "Strength": "Força",
   "Strength of the change": "Força da mudança",
   "Style": "Estilo",
-  "Subgraphs nested too deep were ignored.": "Subgrafos aninhados demais foram ignorados.",
   "Template not found.": "Fluxo pronto não encontrado.",
   "Templates": "Fluxos prontos",
   "Text encoder": "Codificador de texto",
@@ -2262,5 +2261,15 @@
   "Use the settings from this link?": "Usar os ajustes deste link?",
   "They replace what is in the Image tab. Nothing is generated until you click Generate.": "Eles trocam o que está na aba Imagem. Nada é gerado até você clicar em Gerar.",
   "This description is too long to fit in a link.": "Esta descrição é comprida demais para caber num link.",
-  "Link copied. Whoever opens it sees the description.": "Link copiado. Quem abrir vê a descrição."
+  "Link copied. Whoever opens it sees the description.": "Link copiado. Quem abrir vê a descrição.",
+  "Subgraph inputs": "Entradas do subgrafo",
+  "Subgraph outputs": "Saídas do subgrafo",
+  "Subgraph": "Subgrafo",
+  "A subgraph that contained itself was left out.": "Um subgrafo que continha a si mesmo ficou de fora.",
+  "Open subgraph": "Abrir subgrafo",
+  "Open subgraph {0}": "Abrir o subgrafo {0}",
+  "set outside the subgraph": "definido fora",
+  "Where you are in the workflow": "Onde você está no fluxo",
+  "Back (Esc)": "Voltar (Esc)",
+  "Back": "Voltar"
 }

@@ -470,7 +470,6 @@
   "Strength": "強度",
   "Strength of the change": "変化の強さ",
   "Style": "スタイル",
-  "Subgraphs nested too deep were ignored.": "入れ子が深すぎるサブグラフは無視されました。",
   "Template not found.": "テンプレートが見つかりません。",
   "Templates": "テンプレート",
   "Text encoder": "テキストエンコーダー",
@@ -2215,5 +2214,15 @@
   "Use the settings from this link?": "このリンクの設定を使いますか？",
   "They replace what is in the Image tab. Nothing is generated until you click Generate.": "「画像」タブの内容が置き換わります。「生成」を押すまで何も生成されません。",
   "This description is too long to fit in a link.": "この説明は長すぎてリンクに入りません。",
-  "Link copied. Whoever opens it sees the description.": "リンクをコピーしました。開いた人には説明が見えます。"
+  "Link copied. Whoever opens it sees the description.": "リンクをコピーしました。開いた人には説明が見えます。",
+  "Subgraph inputs": "サブグラフの入力",
+  "Subgraph outputs": "サブグラフの出力",
+  "Subgraph": "サブグラフ",
+  "A subgraph that contained itself was left out.": "自分自身を含むサブグラフは除外されました。",
+  "Open subgraph": "サブグラフを開く",
+  "Open subgraph {0}": "サブグラフ {0} を開く",
+  "set outside the subgraph": "外側で設定",
+  "Where you are in the workflow": "ワークフロー内の現在位置",
+  "Back (Esc)": "戻る (Esc)",
+  "Back": "戻る"
 }

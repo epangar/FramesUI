@@ -40,6 +40,18 @@ Right-click a node, a selection or the background to open the menu:
 
 Names, colors and collapsed nodes are saved with the workflow, and go to and from ComfyUI.
 
+## Subgraphs
+
+A subgraph is a group of nodes folded into one, with only the fields its author chose to show. Workflows from ComfyUI often use them, and in the canvas they look like a node with a second sheet behind it. Change the fields and run, like any other node.
+
+To see what is inside, double-click it, or click the icon in its title. A trail at the top left shows where you are: click a step of it, or press <kbd>Esc</kbd>, to go back. What you change inside is kept, and a subgraph can have others inside.
+
+Inside, **Subgraph inputs** and **Subgraph outputs** are its connections to the outside. A field that says **set outside the subgraph** takes its value from the folded node.
+
+When the same subgraph appears more than once in a workflow, a change inside it applies to all of them, and each keeps its own field values. A copy you paste is separate.
+
+Subgraphs stay folded in `.frames` files and in the workflow you export to ComfyUI. FramesUI does not create a subgraph from a selection yet.
+
 ## A new seed on every run
 
 The die next to a seed field makes FramesUI pick a new seed each time you run, so every run gives a different result. The number in the field is the one that was used. Click the die again to keep that seed. In ComfyUI this is the `randomize` option, and FramesUI follows it when you open a workflow from there.
@@ -65,11 +77,11 @@ Run again while one is going and it joins the queue, with a thumbnail of each.
 
 ## Save
 
-<kbd>Ctrl</kbd> + <kbd>S</kbd> saves a `.frames` file, with groups, notes, reroutes and skipped or muted nodes. You can also open the `.json` files and images of ComfyUI: see [Open a ComfyUI workflow](./comfyui-workflows).
+<kbd>Ctrl</kbd> + <kbd>S</kbd> saves a `.frames` file, with groups, subgraphs, notes, reroutes and skipped or muted nodes. You can also open the `.json` files and images of ComfyUI: see [Open a ComfyUI workflow](./comfyui-workflows).
 
 To take a workflow to ComfyUI, click **Export**:
 
-- **Workflow (.json)**: opens in the ComfyUI editor, with notes, groups, reroutes and skipped nodes.
+- **Workflow (.json)**: opens in the ComfyUI editor, with notes, groups, subgraphs, reroutes and skipped nodes.
 - **API format (.json)**: only what the engine runs, for scripts and the ComfyUI API.
 
 ## Shortcuts

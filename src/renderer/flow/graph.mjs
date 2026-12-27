@@ -8,9 +8,9 @@ import { rebrand } from '../../engine/templates.mjs'
  * @typedef {{ kind: 'int' | 'float' | 'text' | 'bool' | 'combo' | 'color' | 'raw', accepts: string, default: unknown, min?: number, max?: number, step?: number,
  *   multiline?: boolean, options?: string[], control?: boolean, socketless?: boolean, upload?: 'image' }} Widget
  * @typedef {{ type: string, names: string[], min: number }} Grow
- * @typedef {{ name: string, optional: boolean, link?: string, widget?: Widget, dynamic?: Record<string, InputDef[]>, grow?: Grow }} InputDef
- * @typedef {{ name: string, type: string }} OutputDef
- * @typedef {{ type: string, title: string, category: string, description: string, outputNode: boolean, inputs: InputDef[], outputs: OutputDef[], virtual?: boolean }} NodeDef
+ * @typedef {{ name: string, label?: string, optional: boolean, link?: string, widget?: Widget, dynamic?: Record<string, InputDef[]>, grow?: Grow }} InputDef
+ * @typedef {{ name: string, label?: string, type: string }} OutputDef
+ * @typedef {{ type: string, title: string, category: string, description: string, outputNode: boolean, inputs: InputDef[], outputs: OutputDef[], virtual?: boolean, sub?: boolean }} NodeDef
  * @typedef {Record<string, NodeDef>} Catalog
  * Modo do nó, como no ComfyUI: 2 silenciado (não roda), 4 pulado (a entrada passa direto para a saída do mesmo tipo).
  * io: o que veio no arquivo do nó que o motor não tem: os tipos das portas (pulado, ele ainda passa a entrada adiante), quais

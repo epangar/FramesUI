@@ -82,7 +82,7 @@ export function framed(boxes, room, zoom) {
 
 export const MAX_TABS = 12
 
-/** @typedef {{ name: string, dirty?: boolean, nodes: FlowNode[], edges: import('./graph.mjs').FlowEdge[], groups: import('./import.mjs').FlowGroup[] }} Doc */
+/** @typedef {{ name: string, dirty?: boolean, nodes: FlowNode[], edges: import('./graph.mjs').FlowEdge[], groups: import('./import.mjs').FlowGroup[], subs?: import('./subgraph.mjs').Sub[] }} Doc */
 /** @typedef {{ id: string, name: string, dirty: boolean }} Tab */
 /** @typedef {Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>} Store */
 
@@ -91,7 +91,7 @@ const readDoc = (store, key) => {
   try {
     const d = JSON.parse(store.getItem(key) ?? 'null')
     // Sem nome era guardado como "Sem título" até a 0.3.0.
-    return Array.isArray(d?.nodes) && d.nodes.length ? { name: d.name && d.name !== 'Sem título' ? String(d.name) : '', dirty: d.dirty === true, nodes: d.nodes, edges: d.edges ?? [], groups: d.groups ?? [] } : null
+    return Array.isArray(d?.nodes) && d.nodes.length ? { name: d.name && d.name !== 'Sem título' ? String(d.name) : '', dirty: d.dirty === true, nodes: d.nodes, edges: d.edges ?? [], groups: d.groups ?? [], ...(Array.isArray(d.subs) && d.subs.length ? { subs: d.subs } : {}) } : null
   } catch {
     return null // estragado: fica de fora, as outras abas abrem
   }

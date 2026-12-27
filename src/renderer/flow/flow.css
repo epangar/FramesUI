@@ -1148,3 +1148,99 @@
   width: 100%;
   height: 40px;
 }
+
+/* Subgrafo: a folha de trás diz que tem mais nós dentro. */
+.fnode[data-sub] {
+  position: relative;
+}
+.fnode[data-sub]::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: auto 10px -7px;
+  height: 24px;
+  border-radius: 0 0 var(--r-m) var(--r-m);
+  background: color-mix(in srgb, var(--raised) 70%, #000);
+  box-shadow: inset 0 -1px 0 var(--line), 0 6px 14px rgb(0 0 0 / 0.4);
+}
+.fnode-open.enter {
+  width: 24px;
+  height: 24px;
+  margin: -2px 0;
+}
+.fnode-open.enter:hover {
+  color: var(--text);
+}
+/* As bordas do subgrafo aberto: estreitas, só as portas. */
+.fnode[data-end] {
+  width: 220px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--field-edge), 0 8px 20px rgb(0 0 0 / 0.5);
+}
+.fnode[data-end][data-selected] {
+  box-shadow: inset 0 0 0 1px var(--field-edge), 0 0 0 1.5px var(--text), 0 8px 20px rgb(0 0 0 / 0.5);
+}
+.fnode[data-end] .fnode-io {
+  grid-template-columns: 1fr;
+}
+.fnode[data-end] .fnode-io ul:empty {
+  display: none;
+}
+
+/* Onde a pessoa está: o fluxo e os subgrafos por onde ela entrou. */
+.flow-crumbs {
+  position: absolute;
+  z-index: 5;
+  top: 68px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 340px);
+  padding: 4px 12px 4px 4px;
+  border-radius: 99px;
+  background: rgb(11 11 13 / 0.8);
+  backdrop-filter: blur(12px);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), inset 0 0 0 1px rgb(255 255 255 / 0.06), 0 10px 30px rgb(0 0 0 / 0.5);
+  font-size: 13px;
+}
+.flow-crumbs .btn.icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+.flow-crumbs ol {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+}
+.flow-crumbs li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--text-3);
+}
+.flow-crumbs li svg {
+  flex: none;
+}
+.flow-crumbs li button {
+  min-width: 0;
+  max-width: 260px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-crumbs li button:hover:not([aria-current]) {
+  background: rgb(255 255 255 / 0.07);
+  color: var(--text);
+}
+.flow-crumbs li button[aria-current] {
+  color: var(--text);
+  font-weight: 600;
+  cursor: default;
+}

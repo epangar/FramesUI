@@ -211,12 +211,29 @@ export function withLighter(template, swaps) {
 }
 
 /**
+ * O MOSS Image traz ligados, do lado de fora do subgrafo, um texto negativo e a guia de pular camadas (SLG). A aba Imagem sempre o usou
+ * sem os dois. shortcut: fica assim até o eval:image comparar; se a nota não cair com eles, esta função sai.
+ * @template T @param {string} name @param {T} template @returns {T}
+ */
+export function asMeasured(name, template) {
+  if (name !== 'image_moss_image_t2i') return template
+  const out = structuredClone(template)
+  const { nodes = [], definitions } = /** @type {any} */ (out)
+  for (const n of nodes) {
+    if (!definitions?.subgraphs?.some((/** @type {any} */ s) => s.id === n.type)) continue
+    delete n.widgets_values
+    delete n.widgets_values_named
+  }
+  return out
+}
+
+/**
  * O fluxo pronto como roda neste PC: o caminho que tem arquivo (withBranch), a versão da placa (cardSwaps) e a versão leve que outra
  * ferramenta já baixou (lighterSwaps). O app e o eval:image montam o pedido por aqui, para medir o mesmo que a pessoa usa.
  * @template T @param {string} name @param {T} template @param {(folder: string, file: string) => boolean} has
  * @param {('fp4' | 'small' | 'any')[]} kinds @returns {T}
  */
-export const readyTemplate = (name, template, has, kinds) => withLighter(withBranch(name, template, has), { ...cardSwaps(kinds, has, name), ...lighterSwaps(has) })
+export const readyTemplate = (name, template, has, kinds) => withLighter(withBranch(name, asMeasured(name, template), has), { ...cardSwaps(kinds, has, name), ...lighterSwaps(has) })
 
 export const isLink =(/** @type {unknown} */ v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string'
 
