@@ -292,6 +292,13 @@
   grid-template-rows: 1fr;
   opacity: 1;
 }
+/* Sem capa, o objetivo no meio do card sai quando o título sobe até ele: já está escrito embaixo do nome. */
+.tpl-thumb span {
+  transition: opacity 0.2s var(--ease);
+}
+.tpl:is(:hover, :focus-within, :has(.tpl-progress, .tpl-error)) .tpl-thumb span {
+  opacity: 0;
+}
 .tpl-foot {
   display: flex;
   flex-wrap: wrap;

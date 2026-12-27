@@ -123,6 +123,10 @@ try {
   const clash = async (/** @type {string} */ where, /** @type {string} */ name) => {
     // Notebook com nome de placa comprido (o defeito que chegou por foto em 2026-12-25).
     await js(`(() => { const n = document.querySelector('.foot-name'); if (n) n.textContent = 'RTX 3050 Ti Laptop' })()`)
+    // O ponteiro sempre no meio: o que muda ao passar o mouse também é olhado, e o resultado não depende de onde ele ficou no PC.
+    const [cx, cy] = await js('[innerWidth / 2, innerHeight / 2]')
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy })
+    await sleep(100)
     const [tall, high] = await js(`(() => { const w = document.querySelector('main.work'); return [w.scrollHeight - w.clientHeight, w.clientHeight] })()`)
     for (let y = 0; y <= Math.min(tall, high * 4); y += Math.round(high * 0.7)) {
       await js(`document.querySelector('main.work').scrollTop = ${y}`)
