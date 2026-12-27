@@ -48,11 +48,13 @@ To see what is inside, double-click it, or click the icon in its title. A trail 
 
 Inside, **Subgraph inputs** and **Subgraph outputs** are its connections to the outside. A field that says **set outside the subgraph** takes its value from the folded node.
 
+To add a connection, drag from **New input** to a field or an input, or from a node to **New output**. A field you connect this way shows up on the folded node, with the value it had. Click the name of an input or output to rename it, or the **×** beside it to remove it with its connections. <kbd>Ctrl</kbd> + <kbd>Z</kbd> undoes any of these.
+
 When the same subgraph appears more than once in a workflow, a change inside it applies to all of them, and each keeps its own field values. A copy you paste is separate.
 
 To make one, select the nodes and choose **Make a subgraph** in the right-click menu, or press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd>. The connections that crossed the selection become its inputs and outputs, and the workflow gives the same result. Rename it like any other node. **Unpack subgraph**, in the same menu, puts the nodes back in its place, with the values that were on it. If they do not fit there, the nodes to the right and below move to make room.
 
-Subgraphs stay folded in `.frames` files and in the workflow you export to ComfyUI. Adding an input to a finished subgraph is not possible yet.
+Subgraphs stay folded in `.frames` files and in the workflow you export to ComfyUI.
 
 ## A new seed on every run
 

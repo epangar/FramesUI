@@ -2,7 +2,7 @@
 // Fazer um subgrafo dos nós escolhidos e desfazer um: o fluxo que roda continua o mesmo nos dois. Puro, para rodar nos testes.
 import { isPass, nodeHeight, SWITCH } from './graph.mjs'
 import { endsOf } from './import.mjs'
-import { IN, isEnd, OUT, subAt, unfold, usedSubs } from './subgraph.mjs'
+import { IN, isEnd, OUT, slot, subAt, unfold, usedSubs } from './subgraph.mjs'
 
 /** @typedef {import('./graph.mjs').FlowEdge} FlowEdge */
 /** @typedef {import('./graph.mjs').FlowNode} FlowNode */
@@ -13,7 +13,6 @@ import { IN, isEnd, OUT, subAt, unfold, usedSubs } from './subgraph.mjs'
 
 /** A largura de um nó na tela. */
 const WIDTH = 300
-const slot = (/** @type {string} */ handle) => Number(handle.slice(1))
 
 /** A porta desta origem na lista; cada saída de fora (ou de dentro) vira uma porta só, mesmo indo a vários lugares. @param {Port[]} ports @param {Map<string, number>} at */
 const portOf = (ports, at) => (/** @type {FlowEdge} */ e, /** @type {string} */ type, /** @type {string} */ want) => {

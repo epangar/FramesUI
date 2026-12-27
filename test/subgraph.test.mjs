@@ -4,6 +4,7 @@ import test from 'node:test'
 import { asMeasured } from '../src/engine/image.mjs'
 import { toWorkflow } from '../src/renderer/flow/export.mjs'
 import { makeSub, openSub } from '../src/renderer/flow/fold.mjs'
+import { dropPort, namePort, plug } from '../src/renderer/flow/ports.mjs'
 import { nodeHeight, parseCatalog, toPrompt } from '../src/renderer/flow/graph.mjs'
 import { flatten, importFlow, missingTypes, reviveFlow, toFramesFile } from '../src/renderer/flow/import.mjs'
 import { copySubs, IN, OUT, putAt, reseed, subAt, usedSubs, withSubs } from '../src/renderer/flow/subgraph.mjs'
@@ -348,4 +349,84 @@ test('o valor do nó de fora chega ao campo de um subgrafo dentro do outro, solt
   file.nodes.push({ id: 3, type: 'PrimitiveInt', pos: [0, 0], outputs: [{ name: 'INT', type: 'INT', links: [9] }], widgets_values: [4, 'fixed'] })
   file.links.push([9, 3, 0, 1, 0, 'INT'])
   assert.deepEqual(ask(folded(file)).prompt['1:30:10'].inputs.width, ['3', 0])
+})
+
+test('porta nova, outro nome e tirar: vale em todo lugar que usa o subgrafo, e o resto continua ligado', () => {
+  const node = (id, type, values = {}, more = {}) => ({ id, type, position: { x: 0, y: 0 }, values, ...more })
+  const edge = (source, k, target, name) => ({ id: `${source}:${k}-${target}:${name}`, source, sourceHandle: `o${k}`, target, targetHandle: `i:${name}` })
+  const par = {
+    id: 'par', name: 'Par', groups: [],
+    inputs: [{ name: 'width', type: 'INT' }, { name: 'color', type: 'INT' }],
+    outputs: [{ name: 'A', type: 'IMAGE' }, { name: 'B', type: 'IMAGE' }],
+    nodes: [node(IN, IN), node(OUT, OUT), node('v', 'EmptyImage', { width: 8, height: 32, batch_size: 1, color: 1 }), node('i', 'ImageInvert')],
+    edges: [edge(IN, 0, 'v', 'width'), edge(IN, 1, 'v', 'color'), edge('v', 0, 'i', 'image'), edge('v', 0, OUT, 'A'), edge('i', 0, OUT, 'B')],
+  }
+  const save = (id, from, k) => ({ nodes: [node(id, 'SaveImage', { filename_prefix: id })], edges: [edge(from, k, id, 'images')] })
+  const graph = (...parts) => ({ nodes: parts.flatMap(p => p.nodes), edges: parts.flatMap(p => p.edges), groups: [] })
+  const host = (id, width, color) => ({ nodes: [node(id, 'par', { width, color })], edges: [] })
+  // "Par" na raiz e dentro de outro subgrafo.
+  const flow = { ...graph(host('a', 10, 11), save('a1', 'a', 0), save('a2', 'a', 1), { nodes: [node('f', 'fora')], edges: [] }), subs: [{ id: 'fora', name: 'Fora', inputs: [], outputs: [], ...graph(host('b', 20, 21), save('b1', 'b', 0), save('b2', 'b', 1)) }, par] }
+  const at = f => withSubs(catalog, f.subs, subAt(f, ['a']))
+  const said = f => same(f).roots.map(r => {
+    const [x] = r.inputs.images ?? []
+    const v = x?.type === 'ImageInvert' ? x.inputs.image[0] : x
+    return `${r.inputs.filename_prefix} ${x?.type ?? '-'} ${v ? [v.inputs.width, v.inputs.height, v.inputs.color] : ''}`
+  }).sort()
+  const want = ['a1 EmptyImage 10,32,11', 'a2 ImageInvert 10,32,11', 'b1 EmptyImage 20,32,21', 'b2 ImageInvert 20,32,21']
+  assert.deepEqual(said(flow), want)
+
+  // Entrada nova num campo: os dois nós ganham o campo com o valor de dentro, e cada um muda o seu.
+  const wide = plug(flow, ['a'], edge(IN, 2, 'v', 'height'), at(flow), '*')
+  assert.deepEqual(wide.subs[1].inputs.at(-1), { name: 'height', type: 'INT' })
+  assert.deepEqual([wide.nodes[0].values.height, wide.subs[0].nodes[0].values.height], [32, 32])
+  assert.deepEqual(said(wide), want)
+  wide.nodes[0].values.height = 64
+  assert.deepEqual(said(wide), want.map(w => (w.startsWith('a') ? w.replace('32', '64') : w)))
+  assert.equal(flow.subs[1].inputs.length, 2, 'o de antes não muda: é o que o desfazer guarda')
+
+  // Ligação comum, ou de uma ponta nova à outra: não é porta.
+  assert.equal(plug(flow, ['a'], edge(IN, 0, 'v', 'height'), at(flow), 'INT'), null)
+  assert.equal(plug(flow, ['a'], edge(IN, 2, OUT, '+'), at(flow), '*'), null)
+  assert.equal(plug(flow, [], edge('a', 0, 'a1', 'images'), catalog, 'IMAGE'), null)
+
+  // Saída nova: nome sem repetir, no fim da lista.
+  const more = plug(flow, ['a'], edge('i', 0, OUT, '+'), at(flow), 'IMAGE')
+  const again = plug(more, ['a'], edge('v', 0, OUT, '+'), at(more), 'IMAGE')
+  assert.deepEqual(again.subs[1].outputs.slice(2), [{ name: 'IMAGE', type: 'IMAGE' }, { name: 'IMAGE_1', type: 'IMAGE' }])
+  assert.deepEqual(said(again), want)
+
+  // O nome é só o que aparece; vazio volta ao de antes.
+  const named = namePort(namePort(flow, ['a'], 'inputs', 0, 'Largura da cena'), ['a'], 'outputs', 1, 'Negativo')
+  assert.equal(at(named).par.inputs[0].label, 'Largura da cena')
+  assert.equal(at(named).par.outputs[1].label, 'Negativo')
+  assert.deepEqual(said(named), want)
+  const back = importFlow(json(toWorkflow(named.nodes, named.edges, [], catalog, named.subs)), catalog, { folded: true })
+  assert.deepEqual(back.subs.find(s => s.name === 'Par').inputs[0], { name: 'width', type: 'INT', label: 'Largura da cena' })
+  assert.deepEqual(namePort(named, ['a'], 'inputs', 0, '').subs[1].inputs[0], { name: 'width', type: 'INT' })
+
+  // Tirar a primeira saída: a segunda anda de lugar e continua ligada, nos dois planos; quem usava a tirada fica solto.
+  const less = dropPort(flow, ['a'], 'outputs', 0)
+  for (const [g, id] of [[less, 'a'], [less.subs[0], 'b']]) assert.deepEqual(g.edges.map(e => [e.sourceHandle, e.target]), [['o0', `${id}2`]])
+  assert.deepEqual(less.subs[1].edges.map(e => `${e.sourceHandle} ${e.target} ${e.targetHandle}`), ['o0 v i:width', 'o1 v i:color', 'o0 i i:image', `o0 ${OUT} i:B`])
+  // Tirar a primeira entrada, com dois nós usando: vale o de dentro, e a outra segue com o de cada um.
+  const plain = dropPort(flow, ['a'], 'inputs', 0)
+  assert.deepEqual(said(plain), want.map(w => w.replace(/[12]0,/, '8,')))
+  assert.deepEqual([plain.nodes[0].values, plain.subs[0].nodes[0].values], [{ color: 11 }, { color: 21 }])
+  // Com um nó só, o valor dele vai para dentro: nada muda no que roda.
+  const lone = { ...graph(host('a', 10, 11), save('a1', 'a', 0), save('a2', 'a', 1)), subs: [par] }
+  assert.deepEqual(said(dropPort(dropPort(lone, ['a'], 'inputs', 0), ['a'], 'inputs', 0)), said(lone))
+  // Porta que não existe: nada acontece.
+  assert.equal(dropPort(flow, ['a'], 'inputs', 9), flow)
+  assert.equal(namePort(flow, [], 'inputs', 0, 'x'), flow)
+})
+
+test('porta nova num campo que sorteia a seed: quem sorteia passa a ser o nó de fora, e volta ao tirar', () => {
+  const [seed] = ['noise_seed', 'seed'].filter(name => catalog.KSampler.inputs.some(i => i.name === name))
+  const node = (id, type, values = {}, more = {}) => ({ id, type, position: { x: 0, y: 0 }, values, ...more })
+  const flow = { nodes: [node('h', 's')], edges: [], groups: [], subs: [{ id: 's', name: 'S', inputs: [], outputs: [], groups: [], edges: [], nodes: [node(IN, IN), node(OUT, OUT), node('k', 'KSampler', { [seed]: 7 }, { random: [seed] })] }] }
+  const next = plug(flow, ['h'], { source: IN, sourceHandle: 'o0', target: 'k', targetHandle: `i:${seed}` }, withSubs(catalog, flow.subs, flow.subs[0]), '*')
+  assert.deepEqual([next.nodes[0].values, next.nodes[0].random, next.subs[0].nodes[2].random], [{ [seed]: 7 }, [seed], undefined])
+  next.nodes[0].values[seed] = 9
+  const back = dropPort(next, ['h'], 'inputs', 0)
+  assert.deepEqual([back.nodes[0].values, back.nodes[0].random, back.subs[0].nodes[2].values[seed], back.subs[0].nodes[2].random], [{}, undefined, 9, [seed]])
 })

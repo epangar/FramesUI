@@ -134,12 +134,15 @@ try {
 
   // ---- Ligação solta no vazio: a busca só com o que encaixa, e o nó escolhido entra ligado
   const edgeCount = () => js(`document.querySelectorAll('.react-flow__edge').length`)
-  const loosen = async (/** @type {string} */ from, /** @type {{ x: number, y: number }} */ to) => {
+  const pull = async (/** @type {string} */ from, /** @type {{ x: number, y: number }} */ to) => {
     const a = await at(from)
     const ev = (/** @type {string} */ type, /** @type {number} */ x, /** @type {number} */ y) => app.cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
     await ev('mousePressed', a.x, a.y)
     for (const k of [0.3, 0.7, 1]) await ev('mouseMoved', a.x + (to.x - a.x) * k, a.y + (to.y - a.y) * k)
     await ev('mouseReleased', to.x, to.y)
+  }
+  const loosen = async (/** @type {string} */ from, /** @type {{ x: number, y: number }} */ to) => {
+    await pull(from, to)
     await waitFor('busca aberta', `!!document.querySelector('.palette')`, 5)
   }
   const pane = await js(`(() => { const b = document.querySelector('.react-flow__pane').getBoundingClientRect(); return { x: b.x + b.width * 0.5, y: b.y + b.height * 0.8 } })()`)
@@ -681,6 +684,73 @@ try {
   await waitFor('o do começo', `${count(2)} && !!document.querySelector('${node('1')} .fnode[data-sub]')`, 5)
   await same('De volta ao começo')
   console.log('Subgrafo: desfaz, faz da seleção e um dentro do outro, com a mesma imagem.')
+
+  // ---- As portas de um subgrafo pronto: nova entrada e nova saída puxando da borda, outro nome, tirar
+  const enter = async () => {
+    await mouse(await at(`${node('1')} header`, 0.4), { clicks: 2 })
+    await waitFor('dentro, nas portas', count(5), 5)
+    await sleep(900)
+  }
+  const leave = async () => {
+    await key('Escape', 'Escape', 27)
+    await waitFor('fora, das portas', count(2), 5)
+    await sleep(500)
+  }
+  const ends = (/** @type {string} */ id) => js(`[...document.querySelectorAll('${node(id)} .fnode-port')].map(p => p.innerText.trim()).join()`)
+  const socket = (/** @type {string} */ id, /** @type {string} */ h) => `${node(id)} .react-flow__handle[data-handleid="${h}"]`
+  await enter()
+  fail((await ends('IN')) === 'Largura da cena,color,Nova entrada' && (await ends('OUT')) === 'imagem,Nova saída', `As bordas: ${await ends('IN')} | ${await ends('OUT')}`)
+  await pull(socket('IN', 'o2'), await at(socket('10', 'i:height')))
+  await waitFor('a entrada nova', `document.querySelectorAll('${node('IN')} .fnode-port').length === 4`, 5)
+  await pull(socket('10', 'o0'), await at(socket('OUT', 'i:+')))
+  await waitFor('a saída nova', `document.querySelectorAll('${node('OUT')} .fnode-port').length === 3`, 5)
+  // Da ponta nova de uma à da outra não passa nada.
+  await pull(socket('IN', 'o3'), await at(socket('OUT', 'i:+')))
+  await sleep(300)
+  fail((await ends('IN')).split(',').length === 4 && (await ends('OUT')).split(',').length === 3, `Ponta nova com ponta nova: ${await ends('IN')} | ${await ends('OUT')}`)
+  // Outro nome: Esc desiste e não sai do subgrafo, Enter guarda.
+  const nameOf = async (/** @type {string} */ text, /** @type {string} */ end) => {
+    await mouse(await at(`${node('IN')} .fnode-port:nth-child(3) .fnode-port-name`))
+    await waitFor('o campo do nome', `document.activeElement?.classList.contains('fnode-name')`, 5)
+    await app.cdp('Input.insertText', { text })
+    await key(end, end, end === 'Enter' ? 13 : 27)
+  }
+  await nameOf('Desisti', 'Escape')
+  fail(await js(count(5)), 'Esc no nome da porta não pode sair do subgrafo.')
+  await nameOf('Altura da cena', 'Enter')
+  fail((await ends('IN')) === 'Largura da cena,color,Altura da cena,Nova entrada', `O nome novo: ${await ends('IN')}`)
+  await sleep(300)
+  await mouse(await at(`${node('IN')} .fnode-port:nth-child(3) .fnode-port-name`), { clicks: 0 })
+  await app.shot('editor-subgrafo-portas')
+  fail(await js(`document.querySelector('${node('10')}').innerText.split('definido fora').length === 4`), 'O campo ligado à entrada nova é definido fora.')
+  await leave()
+  fail((await shown('1', 'Altura da cena')) === '48' && (await js(`document.querySelectorAll('${node('1')} .react-flow__handle.source').length`)) === 2, `O nó dobrado: altura ${await shown('1', 'Altura da cena')}`)
+  await setField('1', 'Altura da cena', '64')
+  await run()
+  await done()
+  await waitFor('a imagem com a altura de fora', `document.querySelector('${node('2')} img')?.naturalHeight === 64`, 10)
+  await app.shot('editor-subgrafo-portas-fora')
+  // A primeira saída sai: a nova toma o lugar dela, e a ligação de fora some.
+  await enter()
+  await js(`document.querySelector('${node('OUT')} .fnode-port-drop').click()`)
+  await waitFor('uma saída a menos', `document.querySelectorAll('${node('OUT')} .fnode-port').length === 2`, 5)
+  // A altura também sai: o valor que estava fora vai para o campo.
+  await js(`document.querySelector('${node('IN')} .fnode-port:nth-child(3) .fnode-port-drop').click()`)
+  await waitFor('uma entrada a menos', `document.querySelectorAll('${node('IN')} .fnode-port').length === 3`, 5)
+  fail((await shown('10', 'altura')) === '64', `O valor de fora vai para dentro: ${await shown('10', 'altura')}`)
+  await leave()
+  fail(!(await shown('1', 'Altura da cena')) && !(await edgeCount()), 'Fora, o campo e a ligação da saída tirada somem.')
+  await pull(socket('1', 'o0'), await at(socket('2', 'i:images')))
+  await waitFor('ligada na saída que ficou', `document.querySelectorAll('.react-flow__edge').length === 1`, 5)
+  await run()
+  await done()
+  fail((await pixel('2')) === '160,64,0,0,255', `A saída que ficou é a cor sem inverter: ${await pixel('2')}`)
+  // Ctrl+Z volta tudo, um passo por vez, até a primeira porta.
+  for (let k = 0; k < 12 && !(await js(`document.querySelectorAll('${node('IN')} .fnode-port').length === 3 && document.querySelectorAll('${node('OUT')} .fnode-port').length === 2 && [...document.querySelectorAll('${node('10')} input')].some(i => i.value === '48')`)); k++) await key('z', 'KeyZ', 90, 2)
+  fail((await ends('IN')) === 'Largura da cena,color,Nova entrada' && (await shown('10', 'altura')) === '48', `Desfeito: ${await ends('IN')}, altura ${await shown('10', 'altura')}`)
+  await leave()
+  await same('Portas desfeitas')
+  console.log('Subgrafo: entrada e saída novas, outro nome e tirar, com o valor e as ligações no lugar.')
 
   // ---- Ao abrir, nenhum nó atrás da barra: inteiro quando cabe a 60%, senão do começo; "Ajustar à tela" também
   const api = Object.fromEntries([...Array(24)].map((_, k) => [k + 1, { class_type: 'ImageScaleBy', inputs: { image: k % 6 ? [String(k), 0] : undefined, upscale_method: 'nearest-exact', scale_by: 1 } }]))

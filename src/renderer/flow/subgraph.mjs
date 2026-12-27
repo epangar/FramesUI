@@ -16,13 +16,15 @@ import { tr } from '../../i18n.mjs'
 
 export const IN = 'IN'
 export const OUT = 'OUT'
+/** O último ponto das bordas do plano aberto: ligar nele faz uma porta nova (`ports.mjs`). */
+export const NEW = '+'
 /** As bordas de um subgrafo: não se apagam, copiam nem rodam. @param {string} type */
 export const isEnd = type => type === IN || type === OUT
 /** Mais fundo que isto, não abre: um subgrafo que se contém nunca acabaria. */
 const MAX_DEPTH = 8
 
-const slot = (/** @type {string} */ handle) => Number(handle.slice(1))
-const edgeId = (/** @type {Omit<FlowEdge, 'id'>} */ e) => `${e.source}:${slot(e.sourceHandle)}-${e.target}:${e.targetHandle.slice(2)}`
+export const slot = (/** @type {string} */ handle) => Number(handle.slice(1))
+export const edgeId = (/** @type {Omit<FlowEdge, 'id'>} */ e) => `${e.source}:${slot(e.sourceHandle)}-${e.target}:${e.targetHandle.slice(2)}`
 
 /** As definições usadas a partir destes nós, cada uma antes das que ela usa. @param {FlowNode[]} nodes @param {Sub[]} subs @returns {Sub[]} */
 export function usedSubs(nodes, subs) {
@@ -102,8 +104,8 @@ export function withSubs(catalog, subs, open) {
   }
   if (open) {
     const end = { category: '', description: '', outputNode: false, virtual: true }
-    out[IN] = { ...end, type: IN, title: tr('Subgraph inputs'), inputs: [], outputs: open.inputs }
-    out[OUT] = { ...end, type: OUT, title: tr('Subgraph outputs'), inputs: open.outputs.map(({ name, type, label }) => ({ name, ...(label ? { label } : {}), optional: true, link: type })), outputs: [] }
+    out[IN] = { ...end, type: IN, title: tr('Subgraph inputs'), inputs: [], outputs: [...open.inputs, { name: NEW, type: '*' }] }
+    out[OUT] = { ...end, type: OUT, title: tr('Subgraph outputs'), inputs: [...open.outputs, { name: NEW, type: '*', label: undefined }].map(({ name, type, label }) => ({ name, ...(label ? { label } : {}), optional: true, link: type })), outputs: [] }
   }
   return out
 }
