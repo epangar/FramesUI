@@ -22,8 +22,12 @@ function widgetValues(inputs, values, random = []) {
   /** @param {InputDef[]} list */
   const walk = list => {
     for (const input of list) {
+      if (input.own) {
+        walk(activeInputs([input], values))
+        continue
+      }
       if (input.widget) {
-        out.push(values[input.name] ?? input.widget.default)
+        out.push((input.computed ? undefined : values[input.name]) ?? input.widget.default)
         if (input.widget.control) out.push(random.includes(input.name) ? 'randomize' : 'fixed')
       }
       if (input.dynamic) walk(input.dynamic[String(values[input.name] ?? input.widget?.default)] ?? [])

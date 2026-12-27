@@ -19,6 +19,8 @@ Subgraphs open folded, as one node with its own fields, and you can [go inside](
 
 An update can add, move or remove fields of a node. When the file says which field each value belongs to, as the ones saved by recent ComfyUI versions do, every value goes to its own field, and a field that did not exist yet starts at its default.
 
+A **Custom Combo** node opens with the list its author wrote. Write in the empty field at the end to add an option, or clear a field to remove it.
+
 If the open workflow has changes, the file opens in a new tab.
 
 ## If nodes are missing
