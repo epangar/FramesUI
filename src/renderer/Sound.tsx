@@ -22,6 +22,7 @@ import rainImg from './assets/vitrine/chuva.jpg'
 import silk from './assets/vitrine/seda.mp4'
 import silkImg from './assets/vitrine/seda.jpg'
 import type { Downloading, Entry, SoundStatus } from './frames'
+import { message } from './message'
 
 // Cenas com gente, feitas no próprio app (origem em assets/studio e assets/vitrine).
 const REEL = [
@@ -32,7 +33,6 @@ const REEL = [
   { video: rain, image: rainImg },
 ]
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 /** O mesmo teto do motor (SPEAK_SECONDS em speak.mjs). */
 const MAX_TALK = 10
 const AUDIO = 'audio/mpeg,audio/wav,audio/x-wav,audio/flac,audio/ogg,audio/mp4,.mp3,.wav,.flac,.ogg,.opus,.m4a'

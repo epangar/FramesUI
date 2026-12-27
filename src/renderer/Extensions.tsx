@@ -2,9 +2,8 @@ import { useEffect, useState } from 'react'
 import { getLang, num, tr } from '../i18n.mjs'
 import type { BootInfo, ExtensionInfo } from './frames'
 import { Hero } from './Stage'
+import { message } from './message'
 
-// O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const size = (bytes: number) => (bytes < 2 ** 20 ? tr('{0} KB', Math.max(1, Math.round(bytes / 1024))) : tr('{0} MB', num(bytes / 2 ** 20, 1)))
 const day = (iso: string) => new Date(`${iso}T00:00`).toLocaleDateString(getLang())
 

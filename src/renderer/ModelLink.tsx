@@ -6,8 +6,8 @@ import { gbs, size } from './fit'
 import { downloadText } from '../engine/speed.mjs'
 import { msg, num, tr } from '../i18n.mjs'
 import type { DownloadEvent, ModelLink } from './frames'
+import { message } from './message'
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const LINK = 'link:'
 // O tipo do arquivo em palavras, com a pasta, e onde ele aparece no app depois de baixado.
 const TYPES: { folder: string; label: string; use: string }[] = [

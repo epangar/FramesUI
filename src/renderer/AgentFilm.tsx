@@ -9,13 +9,14 @@ import { editShot, filmsHere, keepVersion, MAX_FILM, pickVersion } from '../engi
 import { changedIdea, filmIdea, stageFor, type ChatStudio, type FilmStart } from '../engine/filmchat.mjs'
 import { num, tr, trn } from '../i18n.mjs'
 import { spent } from './AgentParts'
-import { continues, docNow, filmRunner, filmStep, isStopped, loadFilm, message, newSeed, patch as patchFilm, putFilm, subscribe, watchOrders, type FilmDeps } from './film'
+import { continues, docNow, filmRunner, filmStep, isStopped, loadFilm, newSeed, patch as patchFilm, putFilm, subscribe, watchOrders, type FilmDeps } from './film'
 import { STUDIOS } from './Studio'
 import { StudioNeeds } from './StudioExtras'
 import { SIZE_NAMES } from './StudioKit'
 import { CrewChip } from './StudioSet'
 import type { AgentTurn } from './AgentChat'
 import type { CloudModel, EditInfo, Entry, FilmDoc, FilmFormat, FilmMember, FilmPiece } from './frames.d.ts'
+import { message } from './message'
 
 /** O filme de uma mensagem do Cue. stage: o que está sendo feito ou, com a mensagem em 'ready', o que espera o sim da pessoa. */
 export interface FilmTalk {

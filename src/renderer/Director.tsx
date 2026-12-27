@@ -36,13 +36,14 @@ import { AngleChip, CrewChip, CutPanel, Feelings, FightBeat, SetChip, TEMPO_NAME
 import { lineSeconds, songAt, studioOf } from '../engine/studios.mjs'
 import { ProductChip, SongChip, StudioNeeds, type Product } from './StudioExtras'
 import { useFromTop } from './scroll'
-import { continues, filmRunner, filmStep, message, mk, newSeed, patch, setAt, setWork, shelf, subscribe, watchOrders, workNow, type Waits } from './film'
+import { continues, filmRunner, filmStep, mk, newSeed, patch, setAt, setWork, shelf, subscribe, watchOrders, workNow, type Waits } from './film'
 import { CAMERA_NAMES, cameraArt, Chip, LOOK_NAMES, lookArt, LookPicker, ShotPicker, SIZE_NAMES, sizeArt, Thumb, useLoops, type LookKey } from './StudioKit'
 import { msg, num, tr, trn } from '../i18n.mjs'
 import type { Camera, FilmSet, Tempo, EditInfo, Entry, FilmDoc, FilmElement, FilmFormat, FilmMember, FilmShot, FilmSong, ShotSize, Trait } from './frames.d.ts'
 import { confirmDelete } from './Confirm'
 import { inputSrc } from './Gallery'
 import { clock } from './Sound'
+import { message } from './message'
 
 interface Props {
   history: Entry[]

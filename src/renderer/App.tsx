@@ -1,41 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
-import {
-  CaretDown,
-  Check,
-  CheckSquare,
-  Copy,
-  DiceFive,
-  DotsThree,
-  DownloadSimple,
-  FilmStrip,
-  FolderSimple,
-  Graph,
-  Hash,
-  Image as ImageIcon,
-  Images,
-  PersonSimpleRun,
-  PencilSimple,
-  Play,
-  Scissors,
-  SelectionBackground,
-  TextAa,
-  Eye,
-  Queue,
-  Square,
-  SquareHalf,
-  Star,
-  Stop,
-  Trash,
-  X,
-  type Icon as PhosphorIcon,
-  type IconWeight,
-  Sparkle,
-  SlidersHorizontal,
-  ArrowRight,
-  Plus,
-  WarningCircle,
-  LinkIcon,
-} from '@phosphor-icons/react'
 import analogico from './assets/styles/analogico.jpg'
 import anime from './assets/styles/anime.jpg'
 import cinema from './assets/styles/cinema.jpg'
@@ -49,6 +12,11 @@ import { enterStudio, openFilm } from './film'
 import { Editor, grayToAlpha, paintPng, type SelectWhat, type Stroke } from './Editor'
 import { Mark3D } from './Mark3D'
 import { NavIcon, type NavIconName } from './NavIcon'
+import { Icon, icons } from './icons'
+import { message } from './message'
+import { AppPanel, EditPanel, fill, FORMATS, Get, SeedField, VIDEO_FORMATS, VideoPanel } from './Panels'
+import { TABS, TopBar, type View } from './TopBar'
+import { VIDEO_TEMPLATE, VideoGate } from './VideoGate'
 import { Batch } from './Batch'
 import { SoundPage } from './Sound'
 import { CloudPage } from './Cloud'
@@ -60,7 +28,7 @@ import { useFromTop } from './scroll'
 import { asPng } from './photo'
 import { type DeleteMany, facts, Gallery, inputSrc, modelLabel, shapeOf, src, Thumb } from './Gallery'
 import { fitOf as fitOf_, gbs, modelName, size, starterOf } from './fit'
-import { awayFrom, backTo, NO_AWAY, newRun, onRunEvent, runShare, runState, STAGES, type Away, type Run } from './queue'
+import { awayFrom, backTo, NO_AWAY, newRun, onRunEvent, runState, STAGES, type Away, type Run } from './queue'
 // Modelo atual (fluxo pronto) no seletor: "tpl:<nome>"; checkpoint: o nome do arquivo.
 import { cellOf, installedModels, liveRivals, MAX_COMPARE, settled, sharedSeed, toggleRival, TPL, type Slot } from './compare'
 import { Compare, UpscaleButton, Wipe, type Upscaler } from './Upscale'
@@ -71,16 +39,16 @@ import { Guide, newGuide, type GuideState } from './Guide'
 import { controlSize } from '../engine/control.mjs'
 import { downloadText, halted, paceText } from '../engine/speed.mjs'
 import { Cue } from './cue/Cue'
-import { CueLoading, Download } from './cue/Download'
+import { Download } from './cue/Download'
 import { Install, LAST } from './Install'
 import { setWorking } from './cue/pulse'
 import { backTarget, versionsOf } from './versions'
-import { VIDEO_SIZES } from '../engine/video.mjs'
 import { MAX_REFS } from '../engine/reference.mjs'
 import type { LoopFormat, LoopSize } from '../engine/animation.mjs'
 import { LoopButton } from './Loop'
-import { AgentChat, keptTurns, liveTurns, restoreTurns, type AgentTurn } from './AgentChat'
-import { BackdropMenu, ExpandIcon, ExpandMenu, ExtendMenu, openMenu, RelightIcon, RelightMenu } from './Retouch'
+import { AgentChat } from './AgentChat'
+import { useAgentChats } from './agentchats'
+import { BackdropMenu, ExpandMenu, ExtendMenu, openMenu, RelightMenu } from './Retouch'
 import { changedView } from './changed'
 import { AgentAsks } from './Agents'
 import { confirmDelete, ConfirmHost } from './Confirm'
@@ -88,17 +56,9 @@ import { recipeLink, type Recipe } from '../engine/recipe.mjs'
 import { Settings } from './Settings'
 import { FileButton } from './FileButton'
 import { Loras } from './Loras'
-import type { AgentChatInfo, AppInfo, AppRequest, Backdrop, BatchView, BootInfo, Downloading, EditInfo, Entry, ExpandAnchor, ExpandFormat, GenerateParams, GuideFiles, GuideSource, Light, LightFrom, LoraPick, ImageModel, InstallStep, MemorySetting, ReferenceParams, RefImage, RefKind, SavedParams, Status, ToolInfo, ToolSource, UpdateState, VideoParams, VideoStatus, UpscaleInfo } from './frames'
+import type { AppInfo, AppRequest, Backdrop, BatchView, BootInfo, Downloading, EditInfo, Entry, ExpandAnchor, ExpandFormat, GenerateParams, GuideFiles, GuideSource, Light, LightFrom, LoraPick, ImageModel, InstallStep, MemorySetting, ReferenceParams, RefImage, RefKind, SavedParams, Status, ToolInfo, ToolSource, UpdateState, VideoParams, VideoStatus, UpscaleInfo } from './frames'
 
-type View = 'image' | 'video' | 'flow' | 'agent' | 'carousel' | 'sound' | 'cloud' | 'batch' | 'director' | 'history' | 'favorites' | 'models' | 'templates' | 'settings' | 'extensions'
 
-const FORMATS = [
-  { key: '16:9', label: msg('Widescreen'), w: 18, h: 10, size: [1344, 768] },
-  { key: '1:1', label: msg('Square'), w: 14, h: 14, size: [1024, 1024] },
-  { key: '4:5', label: msg('Portrait'), w: 12, h: 15, size: [896, 1152] },
-  { key: '9:16', label: msg('Vertical'), w: 10, h: 18, size: [768, 1344] },
-  { key: '4:3', label: msg('Landscape'), w: 16, h: 12, size: [1152, 896] },
-]
 
 // key fica como nasceu, em português: está guardada no histórico de cada resultado.
 // Atalhos de estilo: acrescentam termos ao prompt na hora de gerar. As imagens foram geradas pelo motor (assets/styles/origem.json).
@@ -122,20 +82,6 @@ const OLD_STYLES = [
   { key: 'Ilustração', add: 'digital illustration, clean lines, vibrant colors' },
 ].map(s => ({ ...s, label: s.key, hint: '', img: '', example: '' }))
 
-const VIDEO_FORMATS = [
-  { key: '16:9', label: msg('Widescreen'), w: 18, h: 10 },
-  { key: '9:16', label: msg('Vertical'), w: 10, h: 18 },
-  { key: '1:1', label: msg('Square'), w: 14, h: 14 },
-]
-const VIDEO_TEMPLATE = 'video_wan2_2_5B_ti2v'
-// Outros modelos de vídeo, pelo modo simples. Só licença que vale em qualquer país: a do MiniMax H3 exclui União Europeia,
-// Reino Unido, Estados Unidos e Coreia do Sul, então ele fica só na galeria.
-const VIDEO_APPS = [
-  { name: 'video_ltx2_3_t2v', label: msg('LTX 2.3 · text to video, with sound') },
-  { name: 'video_ltx2_3_i2v', label: msg('LTX 2.3 · image to video, with sound') },
-  // Causal Forcing (Wan 2.1 1.3B destilado, Apache-2.0): 480p em 24 s contra 46 s do LTX na RTX 5070 Ti, até 5 s, sem som; segue menos o pedido.
-  { name: 'video_causal_forcing_i2v', label: msg('Causal Forcing · fast image to video, 480p') },
-]
 
 const SAMPLER_NAMES: Record<string, string> = {
   balanced: msg('Balanced'),
@@ -144,8 +90,6 @@ const SAMPLER_NAMES: Record<string, string> = {
   fast: msg('Fast'),
 }
 
-// O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 // Mesmo corte do styles.css: abaixo dele a lateral vira ícones e o painel desce para baixo do campo de texto.
 const NARROW = '(max-width: 999px)'
 function useNarrow() {
@@ -199,64 +143,13 @@ const pageTransition = (fn: () => void, side = 0) => {
   else delete root.dataset.vt
 }
 
-// Ícones: uma família só (Phosphor, duotone). A camada suave do duotone ganha o laranja nos itens ativos (styles.css).
-function Icon({ children: Glyph, size = 18, weight = 'duotone' }: { children: PhosphorIcon; size?: number; weight?: IconWeight }) {
-  return <Glyph size={size} weight={weight} aria-hidden="true" />
-}
 
-const icons = {
-  star: Star,
-  image: ImageIcon,
-  video: FilmStrip,
-  flow: Graph,
-  queue: Queue,
-  folder: FolderSimple,
-  play: Play,
-  stop: Stop,
-  copy: Copy,
-  link: LinkIcon,
-  seed: Hash,
-  dice: DiceFive,
-  check: Check,
-  more: DotsThree,
-  trash: Trash,
-  download: DownloadSimple,
-  caret: CaretDown,
-  compare: SquareHalf,
-  box: Square,
-  boxOn: CheckSquare,
-  cutout: Scissors,
-  edit: PencilSimple,
-  refs: Images,
-  guide: PersonSimpleRun,
-  expand: ExpandIcon,
-  light: RelightIcon,
-  remove: X,
-  text: TextAa,
-  backdrop: SelectionBackground,
-  changed: Eye,
-  sparkle: Sparkle,
-  sliders: SlidersHorizontal,
-  arrow: ArrowRight,
-  plus: Plus,
-  warn: WarningCircle,
-} satisfies Record<string, PhosphorIcon>
-
-
-/** Abas de cima, na ordem em que aparecem. */
 /** O que o motor está fazendo antes de ligar. Atualizar não é instalar: quem já usa o app lia "Só na primeira vez". */
 const PHASE = { installing: msg('Installing the engine'), updating: msg('Updating the engine'), starting: msg('Starting the engine') }
-const TABS: ('image' | 'video' | 'flow' | 'director')[] = ['image', 'video', 'flow', 'director']
 
 
 /** Foto do PC aberta na tela. */
 type Photo = { url: string; bytes: Uint8Array; name: string; width: number; height: number }
-
-/** Barra dupla de um pedido (total no fundo e o nó rodando no fio de baixo), em variáveis do CSS; sem medida do motor, nada. */
-function shareProps(run: Run | undefined) {
-  const share = run && runShare(run)
-  return share ? { 'data-share': '', style: { '--total': share.total.toFixed(3), '--now': share.now.toFixed(3) } as CSSProperties } : {}
-}
 
 /** O maior vídeo de entrada, o mesmo de MAX_CLIP em main.mjs: conferido antes de ler o arquivo para a memória. */
 const MAX_CLIP_MB = 500
@@ -288,50 +181,9 @@ export function App() {
   const [compareOpen, setCompareOpen] = useState(false)
   const [negative, setNegative] = useState('')
   const [model, setModel] = useState('')
-  // FramesUI Agent: a conversa e a imagem em que ele trabalha ficam aqui, para trocar de página sem perder.
-  const [agentTurns, setAgentTurns] = useState<AgentTurn[]>([])
-  // O que o agente faz enquanto pensa chega aqui, e não na página Agente: ela fecha quando a pessoa abre um resultado.
-  useEffect(() => window.api.onAgentLive(ev => setAgentTurns(all => liveTurns(all, ev))), [])
+  const agent = useAgentChats()
+  // A imagem em que o Agente trabalha fica aqui, para trocar de página sem perder.
   const [agentOpen, setAgentOpen] = useState<Entry | null>(null)
-  // Lateral só com os ícones (botão ao lado da marca); lembrada entre aberturas.
-  // O que o agente lembra e as conversas guardadas (data/frames-agent.json): a conversa volta ao abrir o app.
-  const [agentMemory, setAgentMemory] = useState<string[]>([])
-  const [agentChats, setAgentChats] = useState<AgentChatInfo[]>([])
-  const [agentChatId, setAgentChatId] = useState<string>(() => crypto.randomUUID())
-  const agentLoaded = useRef(false)
-  useEffect(() => {
-    window.api.agentChats().then(
-      d => {
-        setAgentMemory(d.memory)
-        setAgentChats(d.chats)
-        // Só retoma a última conversa se nenhuma começou enquanto a lista chegava (senão a nova seria gravada por cima da antiga).
-        if (d.last) {
-          const last = d.last
-          setAgentTurns(t => {
-            if (t.length) return t
-            setAgentChatId(last.id)
-            return restoreTurns(last.turns)
-          })
-        }
-        agentLoaded.current = true
-      },
-      () => (agentLoaded.current = true),
-    )
-  }, [])
-  // Guarda a conversa e a memória a cada mudança, com uma folga (o texto ao vivo muda muitas vezes por segundo).
-  useEffect(() => {
-    if (!agentLoaded.current) return
-    const t = setTimeout(() => {
-      const turns = keptTurns(agentTurns)
-      const title = agentTurns.find(x => x.role === 'person')?.text.slice(0, 80) ?? ''
-      void window.api
-        .agentChatSave({ id: agentChatId, title, turns, memory: agentMemory })
-        .then(() => window.api.agentChats())
-        .then(d => setAgentChats(d.chats))
-        .catch(() => {})
-    }, 800)
-    return () => clearTimeout(t)
-  }, [agentTurns, agentMemory, agentChatId])
   // Tema que o Agente mandou para o Carrossel.
   const [carouselStart, setCarouselStart] = useState<{ brief: string; slides?: number; at: number } | null>(null)
   const [format, setFormat] = useState('16:9')
@@ -1853,13 +1705,11 @@ export function App() {
     const made = history.findLast(e => e.model === m)
     return made ? src(made) : editorial
   }
-  const fill = (value: number, min: number, max: number) => ({ '--fill': `${((value - min) / (max - min)) * 100}%` }) as CSSProperties
   const shape = (isVideo ? VIDEO_FORMATS.find(x => x.key === vFormat) : FORMATS.find(x => x.key === format)) ?? FORMATS[0]
   // A tela da instalação cobre o app: até o motor ligar, o teclado também não alcança o que está atrás dela.
   const opening = setupRan.current && !settled && !bootError && !preflight.length
   const covered = opening && !boot
   const homeActive = view === 'image' || view === 'video' || view === 'flow'
-  const tabIndex = TABS.indexOf(view as (typeof TABS)[number])
 
   // "Copiar diagnóstico": em Ajustes e na tela de erro do motor (quando mais se precisa dele, Ajustes nem abre).
   const diagButton = (
@@ -1937,258 +1787,47 @@ export function App() {
           </p>
         )}
         {editOpen && editor ? (
-          <div className="field">
-            <span>{tr('Model')}</span>
-            <div className="model-card">
-              <img src={thumbFor(TPL + editor.template)} alt="" />
-              <span>
-                <b>{editor.title}</b>
-                <small>{`${gbs(editor.size)} · ${editor.missing ? tr('not downloaded') : tr('installed')}`}</small>
-              </span>
-            </div>
-            {fitOf(editor.size) && <small className={fitOf(editor.size)!.level === 'ok' ? undefined : 'warn'}>{fitOf(editor.size)!.text}.</small>}
-            {editor.missing > 0 &&
-              (editor.template in modelDl ? (
-                <Download label={tr('Downloading {0}', tr('Edit'))} text={downloadText(modelDl[editor.template])} pct={modelDl[editor.template].pct} waiting={halted(modelDl[editor.template])} onCancel={() => window.api.cancelDownload(editor.template)} />
-              ) : (
-                <button className="btn small" onClick={() => window.api.download(editor.template, true).catch(err => setError(message(err)))}>
-                  <Icon size={15}>{icons.download}</Icon>
-                  {tr('Download {0}', gbs(editor.toGet))}
-                </button>
-              ))}
-            <small>{tr('What is outside the change keeps the pixels of the original. Text between quotes is written in the image as it is.')}</small>
-            {/* Seleção por clique (SAM 3.1): um clique no objeto pinta ele inteiro. Baixa na primeira vez. */}
-            {picker && picker.missing > 0 && (
-              <div className="pick-download">
-                <span>{tr('Click to select an object')}</span>
-                {picker.template in modelDl ? (
-                  <Download label={tr('Downloading {0}', tr('Click to select an object'))} text={downloadText(modelDl[picker.template])} pct={modelDl[picker.template].pct} waiting={halted(modelDl[picker.template])} onCancel={() => window.api.cancelDownload(picker.template)} />
-                ) : (
-                  <button className="btn small" onClick={() => window.api.download(picker.template, true).catch(err => setError(message(err)))}>
-                    <Icon size={15}>{icons.download}</Icon>
-                    {tr('Download {0}', gbs(picker.size))}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          <EditPanel editor={editor} picker={picker} thumb={thumbFor(TPL + editor.template)} fit={fitOf(editor.size)} downloads={modelDl} onError={setError} />
         ) : appActive ? (
-          <>
-            <div className="app-head">
-              {app!.thumb && <img src={app!.thumb} alt="" />}
-              <div>
-                <b>{app!.title}</b>
-                <small>{app!.summary}</small>
-              </div>
-            </div>
-            <div className="app-links">
-              <button className="btn small" onClick={() => openTemplate(app!.name, app!.title)}>
-                <Icon size={15}>{icons.flow}</Icon>
-                {tr('View nodes')}
-              </button>
-              <button className="btn small" onClick={closeApp}>
-                <Icon size={15}>{icons.remove}</Icon>
-                {tr('Close workflow')}
-              </button>
-            </div>
-
-            {app!.note && <small className="app-license">{tr(app!.note)}.</small>}
-            {app!.missing.length > 0 && (
-              <div className="app-missing" role="status">
-                <p>
-                  {trn(app!.missing.length, '{0} file missing for this workflow · {1} in total', '{0} files missing for this workflow · {1} in total', gbs(app!.size))}
-                </p>
-                {fitOf(app!.size) && <small data-level={fitOf(app!.size)!.level}>{fitOf(app!.size)!.text}.</small>}
-                {app!.name in modelDl ? (
-                  <Download label={tr('Downloading {0}', app!.title)} text={downloadText(modelDl[app!.name])} pct={modelDl[app!.name].pct} waiting={halted(modelDl[app!.name])} onCancel={() => window.api.cancelDownload(app!.name)} />
-                ) : (
-                  <button className="btn small primary" onClick={() => window.api.download(app!.name).catch(err => setError(message(err)))}>
-                    <Icon size={15}>{icons.download}</Icon>
-                    {tr('Download all')}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {app!.controls
-              .filter(c => c.kind === 'image')
-              .map(c => (
-                <div className="field" key={c.id}>
-                  <span>{c.label}</span>
-                  {appImages[c.id] ? (
-                    <div className="start-img">
-                      <img src={appImages[c.id].url} alt={c.label} />
-                      <FileButton onFile={f => pickAppImage(c.id, f)}>
-                        {tr('Change')}
-                      </FileButton>
-                    </div>
-                  ) : (
-                    <FileButton onFile={f => pickAppImage(c.id, f)}>
-                      <Icon size={15}>{icons.image}</Icon>
-                      {tr('Choose image')}
-                    </FileButton>
-                  )}
-                </div>
-              ))}
-
-            {app!.controls
-              .filter(c => c.kind === 'video')
-              .map(c => (
-                <div className="field" key={c.id}>
-                  <span>{c.label}</span>
-                  {appImages[c.id] ? (
-                    <div className="start-img">
-                      <video src={appImages[c.id].url} aria-label={appImages[c.id].name} preload="metadata" muted />
-                      <FileButton accept="video/mp4,video/quicktime" onFile={f => pickAppImage(c.id, f)}>
-                        {tr('Change')}
-                      </FileButton>
-                    </div>
-                  ) : (
-                    <FileButton accept="video/mp4,video/quicktime" onFile={f => pickAppImage(c.id, f)}>
-                      <Icon size={15}>{icons.video}</Icon>
-                      {tr('Choose video')}
-                    </FileButton>
-                  )}
-                  {c.max && <small>{tr('This workflow uses the first {0} seconds.', c.max)}</small>}
-                </div>
-              ))}
-
-            {appHas('format') && (
-              <fieldset className="field">
-                <legend>{tr('Format')}</legend>
-                <div className="formats">
-                  {FORMATS.map(f => (
-                    <button key={f.key} aria-pressed={appFormat === f.key} onClick={() => setAppFormat(f.key)} title={tr(f.label)}>
-                      <i style={{ width: f.w, height: f.h }} />
-                      {f.key}
-                    </button>
-                  ))}
-                </div>
-                <small>{tr("Keeps the workflow's pixel count; only the proportion changes.")}</small>
-              </fieldset>
-            )}
-
-            {appHas('duration') && (
-              <label className="field">
-                <span>
-                  {tr('Duration')} <output>{Math.min(appSeconds, appMaxSeconds)}s</output>
-                </span>
-                {/* O teto vem do fluxo (o Causal Forcing para em 5 s); sem teto, 10. */}
-                <input type="range" min={1} max={appMaxSeconds} value={Math.min(appSeconds, appMaxSeconds)} onChange={e => setAppSeconds(Number(e.target.value))} style={fill(Math.min(appSeconds, appMaxSeconds), 1, appMaxSeconds)} />
-                <small>{tr('More seconds take much longer to generate.')}</small>
-              </label>
-            )}
-
-            {appHas('negative') && (
-              <label className="field">
-                <span>{tr('Avoid')}</span>
-                <textarea value={negative} onChange={e => setNegative(e.target.value)} rows={3} maxLength={5000} />
-              </label>
-            )}
-
-            {appHas('seed') && (
-              <div className="field">
-                <span>{tr('Seed')}</span>
-                <div className="with-action">
-                  <input type="text" inputMode="numeric" value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder={tr('Random')} aria-label={tr('Seed')} />
-                  <button className="btn icon" onClick={() => setSeed(String(Math.floor(Math.random() * 2 ** 32)))} title={tr('Pick a random seed')} aria-label={tr('Pick a random seed')}>
-                    <Icon>{icons.dice}</Icon>
-                  </button>
-                </div>
-                <small>{tr('The same number repeats the same result.')}</small>
-              </div>
-            )}
-            {loraField}
-          </>
+          <AppPanel
+            app={app!}
+            images={appImages}
+            onImage={pickAppImage}
+            format={appFormat}
+            setFormat={setAppFormat}
+            seconds={appSeconds}
+            setSeconds={setAppSeconds}
+            maxSeconds={appMaxSeconds}
+            negative={negative}
+            setNegative={setNegative}
+            seed={seed}
+            setSeed={setSeed}
+            loras={loraField}
+            fit={fitOf(app!.size)}
+            downloads={modelDl}
+            onNodes={() => openTemplate(app!.name, app!.title)}
+            onClose={closeApp}
+            onError={setError}
+          />
         ) : isVideo ? (
-          <>
-            <div className="field">
-              <span>{tr('Model')}</span>
-              <label className="model-card">
-                <img src={`frames://template/${VIDEO_TEMPLATE}-1.webp`} alt="" />
-                <span>
-                  <b>Wan 2.2 5B</b>
-                  <small>{tr('Video · text and image to video')}</small>
-                </span>
-                <Icon size={14}>{icons.caret}</Icon>
-                <select value={VIDEO_TEMPLATE} onChange={e => openApp(e.target.value)} disabled={!boot} aria-label={tr('Video model')}>
-                  <option value={VIDEO_TEMPLATE}>{tr('Wan 2.2 5B · text and image to video')}</option>
-                  {VIDEO_APPS.map(v => (
-                    <option key={v.name} value={v.name}>{tr(v.label)}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <fieldset className="field">
-              <legend>{tr('Format')}</legend>
-              <div className="formats three">
-                {VIDEO_FORMATS.map(f => (
-                  <button key={f.key} aria-pressed={vFormat === f.key} onClick={() => setVFormat(f.key)} title={tr(f.label)}>
-                    <i style={{ width: f.w, height: f.h }} />
-                    {f.key}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <fieldset className="field">
-              <legend>
-                {tr('Quality')} <output>{VIDEO_SIZES[vFormat][vQuality].join(' × ')}</output>
-              </legend>
-              <div className="tabs slide wide" style={{ '--i': vQuality === 'draft' ? 0 : 1, '--n': 2 } as CSSProperties}>
-                <button aria-pressed={vQuality === 'draft'} onClick={() => setVQuality('draft')}>{tr('Draft')}</button>
-                <button aria-pressed={vQuality === 'full'} onClick={() => setVQuality('full')}>{tr('Standard')}</button>
-              </div>
-              <small>{tr("Standard is 720p, the model's native size, and takes much longer.")}</small>
-              {vQuality === 'full' && !!boot && boot.vramGb > 0 && boot.vramGb < 12 && (
-                <small className="warn">{tr('Your card has {0} GB: 720p may not fit. Prefer Draft or fewer seconds.', boot.vramGb)}</small>
-              )}
-            </fieldset>
-
-            <fieldset className="field">
-              <legend>
-                {tr('Duration')} <output>{vSeconds}s</output>
-              </legend>
-              <div className="tabs slide wide" style={{ '--i': vSeconds - 2, '--n': 4 } as CSSProperties}>
-                {[2, 3, 4, 5].map(s => (
-                  <button key={s} aria-pressed={vSeconds === s} onClick={() => setVSeconds(s)}>
-                    {s}s
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            <label className="field">
-              <span>
-                {tr('Steps')} <output>{vSteps}</output>
-              </span>
-              <input type="range" min={10} max={40} value={vSteps} onChange={e => setVSteps(Number(e.target.value))} style={fill(vSteps, 10, 40)} />
-              <small>{tr('More steps, more detail and more time.')}</small>
-            </label>
-
-            <div className="field">
-              <span>{tr('First frame')}</span>
-              {startImage ? (
-                <div className="start-img">
-                  <img src={startImage.url} alt={tr('First frame of the video')} />
-                  <button className="btn small" onClick={clearStart}>{tr('Remove')}</button>
-                </div>
-              ) : (
-                <FileButton onFile={f => pickStart(f)}>
-                  <Icon size={15}>{icons.image}</Icon>
-                  {tr('Choose image')}
-                </FileButton>
-              )}
-              <small>{tr('Optional. It becomes the first frame of the video.')}</small>
-            </div>
-
-            <label className="field">
-              <span>{tr('Avoid')}</span>
-              <textarea value={negative} onChange={e => setNegative(e.target.value)} placeholder={tr("Empty uses the model's default")} rows={3} maxLength={5000} />
-            </label>
-            {loraField}
-          </>
+          <VideoPanel
+            boot={boot}
+            onApp={openApp}
+            format={vFormat}
+            setFormat={setVFormat}
+            quality={vQuality}
+            setQuality={setVQuality}
+            seconds={vSeconds}
+            setSeconds={setVSeconds}
+            steps={vSteps}
+            setSteps={setVSteps}
+            first={startImage}
+            onFirst={pickStart}
+            onNoFirst={clearStart}
+            negative={negative}
+            setNegative={setNegative}
+            loras={loraField}
+          />
         ) : (
           <>
         <div className="tabs slide wide" role="group" aria-label={tr('Settings level')} style={{ '--i': level === 'basic' ? 0 : 1, '--n': 2 } as CSSProperties}>
@@ -2250,15 +1889,7 @@ export function App() {
               </small>
               {refs.length > 0 &&
                 editor &&
-                editor.missing > 0 &&
-                (editor.template in modelDl ? (
-                  <Download label={tr('Downloading {0}', editor.title)} text={downloadText(modelDl[editor.template])} pct={modelDl[editor.template].pct} waiting={halted(modelDl[editor.template])} onCancel={() => window.api.cancelDownload(editor.template)} />
-                ) : (
-                  <button className="btn small" onClick={() => window.api.download(editor.template, true).catch(err => setError(message(err)))}>
-                    <Icon size={15}>{icons.download}</Icon>
-                    {tr('Download {0}', gbs(editor.toGet))}
-                  </button>
-                ))}
+                editor.missing > 0 && <Get name={editor.template} label={editor.title} size={editor.toGet} downloads={modelDl} onError={setError} />}
             </fieldset>
 
             <div className="field" hidden={useRefs}>
@@ -2299,15 +1930,7 @@ export function App() {
               </label>
               {tpl && fitOf(tpl.size) && <small className={fitOf(tpl.size)!.level === 'ok' ? undefined : 'warn'}>{fitOf(tpl.size)!.text}.</small>}
               {tpl?.note && <small>{tr(tpl.note)}.</small>}
-              {tpl && tpl.missing > 0 &&
-                (tplName && tplName in modelDl ? (
-                  <Download label={tr('Downloading {0}', tpl.title)} text={downloadText(modelDl[tplName])} pct={modelDl[tplName].pct} waiting={halted(modelDl[tplName])} onCancel={() => window.api.cancelDownload(tplName)} />
-                ) : (
-                  <button className="btn small" onClick={() => tplName && window.api.download(tplName, true).catch(err => setError(message(err)))}>
-                    <Icon size={15}>{icons.download}</Icon>
-                    {tr('Download {0}', gbs(tpl.size))}
-                  </button>
-                ))}
+              {tpl && tpl.missing > 0 && <Get name={tpl.name} label={tpl.title} size={tpl.size} downloads={modelDl} onError={setError} />}
             </div>
 
             {/* Comparar: os outros modelos do PC entram ao lado, com o mesmo pedido e a mesma seed. */}
@@ -2512,16 +2135,7 @@ export function App() {
               </label>
             )}
 
-            <div className="field">
-              <span>{tr('Seed')}</span>
-              <div className="with-action">
-                <input type="text" inputMode="numeric" value={seed} onChange={e => setSeed(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder={tr('Random')} aria-label={tr('Seed')} />
-                <button className="btn icon" onClick={() => setSeed(String(Math.floor(Math.random() * 2 ** 32)))} title={tr('Pick a random seed')} aria-label={tr('Pick a random seed')}>
-                  <Icon>{icons.dice}</Icon>
-                </button>
-              </div>
-              <small>{tr('The same number repeats the same image.')}</small>
-            </div>
+            <SeedField seed={seed} setSeed={setSeed} note={tr('The same number repeats the same image.')} />
 
             {!tplName && (
               <>
@@ -2693,153 +2307,24 @@ export function App() {
         </div>
       </aside>
 
-      <header className="top" inert={covered} data-rolled={rolled || undefined}>
-        <div className="brand">
-          {/* Marca oficial (brand/frames-mark.svg). */}
-          <svg width="27" height="23.5" viewBox="0 0 176 153" fill="#ff802e" aria-hidden="true">
-            <path d="M44 0h132v44H46v109H0V44A44 44 0 0 1 44 0Z" />
-            <path d="M60 60h108v40H60z" />
-          </svg>
-          <span className="brand-name">
-            Frames<span>UI</span>
-          </span>
-        </div>
-        {/* Imagem, Vídeo, Fluxo e Studio (o modo Diretor, contornado: é outro modo): pílula no centro da janela; setas trocam o foco, Enter abre (abrir o Fluxo monta o editor). */}
-        <div
-          className="tabs slide mode"
-          role="tablist"
-          aria-label={tr('Mode')}
-          style={{ '--i': tabIndex, '--n': TABS.length } as CSSProperties}
-          data-none={tabIndex < 0 || undefined}
-          onKeyDown={e => {
-            const keys = { ArrowLeft: -1, ArrowRight: 1, Home: -9, End: 9 } as Record<string, number>
-            if (!(e.key in keys)) return
-            e.preventDefault()
-            const tabs = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]:not(:disabled)')]
-            const at = tabs.indexOf(document.activeElement as HTMLButtonElement)
-            const step = keys[e.key]
-            const next = Math.abs(step) === 9 ? (step < 0 ? 0 : tabs.length - 1) : (at + step + tabs.length) % tabs.length
-            tabs[next]?.focus()
-          }}
-        >
-          {TABS.map((key, k) => (
-            <button
-              key={key}
-              role="tab"
-              aria-selected={view === key}
-              tabIndex={view === key || (tabIndex < 0 && k === 0) ? 0 : -1}
-              onClick={() => switchTo(key)}
-              disabled={key === 'flow' && !boot}
-              data-studio={key === 'director' || undefined}
-            >
-              <NavIcon name={key} />
-              {{ image: tr('Image'), video: tr('Video'), flow: tr('Workflow'), director: tr('Studio') }[key]}
-            </button>
-          ))}
-        </div>
-        {/* O lado direito: só usa o que sobra ao lado da pílula, e o que não cabe some por ordem (shell.css). */}
-        <div className="top-end">
-          {update && (
-            // Atualização: baixa sozinha; pronta, instala ao fechar ou agora, com um clique.
-            update.state === 'ready' ? (
-              <button className="btn small update" onClick={() => window.api.updateInstall().catch(err => setError(message(err)))}>
-                <Icon size={15}>{icons.download}</Icon>
-                {tr('Restart and update to {0}', update.version)}
-              </button>
-            ) : (
-              <span className="update-note" role="status">
-                {tr('Downloading version {0} · {1}%', update.version, update.percent ?? 0)}
-              </span>
-            )
-          )}
-          {/* A placa: estado do motor, nome e memória de vídeo em uso. */}
-          <footer className="foot">
-            {boot ? (
-              <>
-                <span className="foot-gpu">
-                  <span className="foot-name" title={boot.gpu}>
-                    {/* Sem placa compatível o motor roda no processador, e o que ele chama de VRAM é a memória do PC. */}
-                    {boot.gpu === 'cpu' ? tr('Processor') : boot.gpu.replace(/^(AMD|NVIDIA)\s+(GeForce\s+)?|\s+GPU$/gi, '')}
-                  </span>
-                  <span
-                    className="ready"
-                    data-engine={status?.engine ?? 'on'}
-                    role="img"
-                    aria-label={{ on: tr('GPU ready'), waking: tr('Waking the engine'), asleep: tr('Engine asleep, memory free') }[status?.engine ?? 'on']}
-                    title={status?.engine === 'asleep' ? tr("Idle for a few minutes, the engine freed the PC's and the card's memory. It comes back on its own when you generate.") : { on: tr('GPU ready'), waking: tr('Waking the engine') }[status?.engine ?? 'on']}
-                  >
-                    <i className="dot" />
-                  </span>
-                </span>
-                <span className="foot-vram">
-                  {!status ? null : status.engine === 'on' ? (boot.gpu === 'cpu' ? tr('{0} / {1} GB of memory', num(status.vramUsedGb, 1), num(boot.vramGb)) : tr('{0} / {1} GB of VRAM', num(status.vramUsedGb, 1), num(boot.vramGb))) : status.engine === 'asleep' ? tr('Engine asleep, memory free') : tr('Waking the engine')}
-                </span>
-                <i className="foot-bar" aria-hidden="true">
-                  <b style={{ width: `${Math.min(100, ((status?.engine === 'on' ? status.vramUsedGb : 0) / Math.max(1, boot.vramGb)) * 100)}%` }} />
-                </i>
-                {boot.extensions.off.length + boot.extensions.refused.length > 0 && (
-                  <>
-                    <button className="link" onClick={() => go('extensions')}>
-                      {tr('The engine started without an extension: see why')}
-                    </button>
-                    <button className="icon-btn foot-warn" onClick={() => go('extensions')} aria-label={tr('The engine started without an extension: see why')} title={tr('The engine started without an extension: see why')}>
-                      <Icon>{icons.warn}</Icon>
-                    </button>
-                  </>
-                )}
-              </>
-            ) : (
-              !bootError && <span className="foot-vram">{preflight.length ? tr('Installation paused') : tr(PHASE[phase])}</span>
-            )}
-          </footer>
-          <button className="reading" popoverTarget="queue" data-on={queued > 0 || undefined} {...shareProps(runs.find(r => r.started))}>
-            <Icon>{icons.queue}</Icon>
-            {tr('Queue')} <b>{queued}</b>
-          </button>
-        </div>
-        {/* Fila das abas Imagem e Vídeo: clicar num pedido leva a ele; a da aba Fluxo tem o painel dela. */}
-        <section className="queue-pop" id="queue" popover="auto" aria-label={tr('Generation queue')}>
-          {runs.length > 0 && (
-            <ol>
-              {runs.map(r => {
-                const st = runState(runs, r, status?.engine ?? 'on', status?.flow ?? 0)
-                return (
-                  <li key={r.id} data-on={!!r.started || undefined} {...shareProps(r)}>
-                    <button
-                      className="queue-item"
-                      title={r.label}
-                      onClick={e => {
-                        e.currentTarget.closest<HTMLElement>('[popover]')!.hidePopover()
-                        setAway(a => backTo(a, r.view))
-                        if (view !== r.view) go(r.view)
-                      }}
-                    >
-                      <span className="queue-thumb">{r.preview ? <img src={r.preview} alt="" /> : <Icon>{icons[r.view]}</Icon>}</span>
-                      <span className="queue-name">{r.label}</span>
-                      <span className="queue-state">{r.progress && r.stage === 2 ? tr('{0} steps', st.title) : st.title}</span>
-                    </button>
-                    <button className="btn small" onClick={() => window.api.cancel(r.id)} aria-label={tr('Cancel: {0}', r.label)}>
-                      {tr('Cancel')}
-                    </button>
-                  </li>
-                )
-              })}
-            </ol>
-          )}
-          {!!status?.flow && (
-            <button
-              className="link"
-              onClick={e => {
-                e.currentTarget.closest<HTMLElement>('[popover]')!.hidePopover()
-                go('flow')
-              }}
-            >
-              {trn(status.flow, '{0} run in the Workflow tab: open', '{0} runs in the Workflow tab: open')}
-            </button>
-          )}
-          {!queued && <p>{tr('Nothing in the queue. Click Generate as many times as you like: one request runs and the others wait their turn here.')}</p>}
-        </section>
-      </header>
+      <TopBar
+        view={view}
+        boot={boot}
+        status={status}
+        waiting={bootError ? '' : preflight.length ? tr('Installation paused') : tr(PHASE[phase])}
+        update={update}
+        runs={runs}
+        queued={queued}
+        covered={covered}
+        rolled={rolled}
+        onTab={switchTo}
+        onPage={go}
+        onRun={run => {
+          setAway(a => backTo(a, run.view))
+          if (view !== run.view) go(run.view)
+        }}
+        onError={setError}
+      />
 
       <main className="work" inert={covered} onScroll={e => setRolled(e.currentTarget.scrollTop > 40)}>
         {bootError ? (
@@ -2894,8 +2379,8 @@ export function App() {
               go('director')
             }}
             onCloud={() => setView('cloud')}
-            turns={agentTurns}
-            setTurns={setAgentTurns}
+            turns={agent.turns}
+            setTurns={agent.setTurns}
             open={agentOpen}
             setOpen={entry => setAgentOpen(entry && (history.find(h => h.file === entry.file) ?? entry))}
             prefs={{ template: tplName, model: tplName ? '' : model }}
@@ -2914,34 +2399,13 @@ export function App() {
               setCarouselStart({ brief, slides, at: Date.now() })
               go('carousel')
             }}
-            memory={agentMemory}
-            setMemory={setAgentMemory}
-            chats={agentChats}
-            chatId={agentChatId}
-            onOpenChat={id =>
-              void window.api.agentChat({ id }).then(ch => {
-                if (!ch) return
-                setAgentChatId(ch.id)
-                setAgentTurns(restoreTurns(ch.turns))
-              })
-            }
-            onNewChat={() => {
-              setAgentChatId(crypto.randomUUID())
-              setAgentTurns([])
-            }}
-            // Apagar a conversa aberta começa outra antes: senão a gravação de cada mudança a traria de volta.
-            onDeleteChat={async id => {
-              if (id === agentChatId || id === 'all') {
-                setAgentChatId(crypto.randomUUID())
-                setAgentTurns([])
-              }
-              try {
-                await (id === 'all' ? window.api.agentChatsClear() : window.api.agentChatDelete({ id }))
-                setAgentChats(all => (id === 'all' ? [] : all.filter(x => x.id !== id)))
-              } catch (err) {
-                setAlarm(message(err))
-              }
-            }}
+            memory={agent.memory}
+            setMemory={agent.setMemory}
+            chats={agent.chats}
+            chatId={agent.chatId}
+            onOpenChat={agent.openChat}
+            onNewChat={agent.newChat}
+            onDeleteChat={id => agent.deleteChat(id).catch(err => setAlarm(message(err)))}
             setError={setAlarm}
           />
         ) : view === 'carousel' ? (
@@ -2993,41 +2457,7 @@ export function App() {
         ) : view === 'templates' ? (
           <Templates boot={boot} onUse={openApp} onNodes={openTemplate} onExtension={needExtension} />
         ) : videoGate ? (
-          <div className={videoDl || videoLanding ? 'notice' : 'notice art'}>
-            {videoDl || videoLanding ? (
-              <CueLoading share={(videoDl?.pct ?? 100) / 100} waiting={!!videoDl && halted(videoDl)} done={videoLanding} onDone={() => setVideoLanding(false)} />
-            ) : (
-              <Mark3D top={0.3} />
-            )}
-            {videoLanding ? (
-              <h1 role="status">{tr('Video model ready')}</h1>
-            ) : !videoStatus ? (
-              <h1>{tr('Checking the video model')}</h1>
-            ) : !videoStatus.available ? (
-              <>
-                <h1>{tr('Video unavailable')}</h1>
-                <p>{tr('The video workflow did not come with the installed engine.')}</p>
-              </>
-            ) : (
-              <>
-                <h1>{tr('Download the video model')}</h1>
-                <p>
-                  {tr('FramesUI makes video with Wan 2.2 5B: text to video and image to video, on your computer. It is a single download of {0}.', gbs(videoStatus.size))}
-                </p>
-                {videoDl ? (
-                  <div className="notice-load" role="progressbar" aria-label={tr('Downloading {0}', 'Wan 2.2 5B')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={videoDl.pct}>
-                    <span>{downloadText(videoDl)}</span>
-                    <button className="btn small" onClick={() => window.api.cancelDownload(VIDEO_TEMPLATE)}>{tr('Cancel')}</button>
-                  </div>
-                ) : (
-                  <button className="btn primary" onClick={() => window.api.download(VIDEO_TEMPLATE).catch(err => setError(message(err)))}>
-                    {tr('Download Wan 2.2 5B')}
-                  </button>
-                )}
-                <p className="log">{tr('Missing files: {0}', videoStatus.missing.join(', '))}</p>
-              </>
-            )}
-          </div>
+          <VideoGate status={videoStatus} download={videoDl} landing={videoLanding} onLanded={() => setVideoLanding(false)} onError={setError} />
         ) : view === 'history' ? (
           <Gallery key="history" title={tr('History')} list={history} empty={tr('Nothing generated yet. The images you create show up here.')} onOpen={openEntry} onDelete={trashMany} />
         ) : view === 'favorites' ? (
@@ -3056,7 +2486,7 @@ export function App() {
               document.documentElement.lang = now.lang
               setLangSetting(now.setting)
               void window.api.history().then(setHistory, () => {})
-              void window.api.agentChats().then(d => (setAgentMemory(d.memory), setAgentChats(d.chats)), () => {})
+              agent.reload()
               void window.api.translator().then(setTranslate, () => {})
             }}
           />

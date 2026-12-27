@@ -8,9 +8,8 @@ import { ModelLinkBox } from './ModelLink'
 import { downloadText } from '../engine/speed.mjs'
 import { msg, num, tr, trn } from '../i18n.mjs'
 import type { BootInfo, DownloadEvent, ImageModel, ModelFileInfo, Status, VideoStatus } from './frames'
+import { message } from './message'
 
-// O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const fileName = (file: string) => file.split(/[\\/]/).pop()!
 // Até 3 nomes; o resto vira "e mais N".
 const names = (list: string[]) => (list.length > 3 ? tr('{0} and {1} more', list.slice(0, 3).join(', '), list.length - 3) : list.join(', '))

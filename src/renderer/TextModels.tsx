@@ -6,6 +6,7 @@ import { downloadText } from '../engine/speed.mjs'
 import { msg, num, tr } from '../i18n.mjs'
 import type { Downloading, TextModelRow, TextModels as Info } from './frames.d.ts'
 import { gbs } from './fit'
+import { message } from './message'
 
 /** O que cada um faz, pelo id de TEXT_MODELS e PROMPT_MODELS. */
 export const TEXT_MODEL_TEXT: Record<string, string> = {
@@ -24,7 +25,6 @@ export const TEXT_MODEL_ROWS = [
   { id: 'prompt-models', text: () => [tr('Text models'), tr('Who improves the image prompt'), 'FLUX', tr(TEXT_MODEL_TEXT['flux3-upsampler'])] },
 ]
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 /** A lista, os downloads em andamento e a escolha: o mesmo estado para Ajustes e para o menu do Agente. */
 export function useTextModels(setError: (text: string) => void) {
