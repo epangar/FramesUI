@@ -10,9 +10,9 @@ import { confirmDelete } from './Confirm'
 import { inputSrc } from './Gallery'
 import { newRun, type Run } from './queue'
 import type { CloudModel, Entry, FilmDoc, FilmPlan, StudioKind } from './frames.d.ts'
+import { message } from './message'
 
 export const newSeed = () => Math.floor(Math.random() * 2 ** 31)
-export const message = (err: unknown) => (err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
 
 // O filme aberto (e o studio escolhido) fica fora do componente: cada etapa leva minutos, e sair da página no meio não pode perder o
 // que chega.

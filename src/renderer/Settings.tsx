@@ -12,6 +12,7 @@ import { search } from './search'
 import { TEXT_MODEL_ROWS, TextModels } from './TextModels'
 import { LANGS, msg, num, tr, trn } from '../i18n.mjs'
 import type { BootInfo, MemorySetting, Status, UpdateState } from './frames.d.ts'
+import { message } from './message'
 
 export const MEMORY_MODES: { key: MemorySetting; label: string; text: string }[] = [
   { key: 'auto', label: msg('Automatic'), text: msg('Economy on cards with up to 8 GB; Maximum quality on larger ones.') },
@@ -29,7 +30,6 @@ const TABS: { key: Tab; label: string }[] = [
 // A mesma chave do "Rodar sem perguntar" da caixa do Agente (AgentChat.tsx lê ao abrir; as duas telas não ficam abertas juntas).
 const AUTO = 'frames-agent-auto'
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 type LibraryInfo = { folder: string; custom: boolean; auto: boolean; byMonth: boolean; unsaved: number }
 

@@ -5,11 +5,10 @@ import { limitOf } from '../engine/licenses.mjs'
 import { downloadText } from '../engine/speed.mjs'
 import { msg, num, tr, trn } from '../i18n.mjs'
 import type { BootInfo, DownloadEvent, Template } from './frames'
+import { message } from './message'
 
 type Progress = Extract<DownloadEvent, { received: number }>
 
-// O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 // Objetivos, na língua do Frames (a categoria do motor fica só na busca).
 const OBJECTIVES: { key: Template['objective'] | ''; label: string }[] = [

@@ -13,11 +13,11 @@ import jelly from './assets/vitrine/medusa.jpg'
 import perfume from './assets/vitrine/perfume.jpg'
 import road from './assets/vitrine/estrada.jpg'
 import silk from './assets/vitrine/seda.jpg'
+import { message } from './message'
 
 // Fotos feitas no próprio app (origem em assets/vitrine): uma pasta de imagens, aberta em leque.
 const REEL = [cliff, silk, perfume, road, jelly].map(image => ({ image }))
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const TOOLS = [
   { tool: 'upscale', label: msg('Upscale') },
   { tool: 'cutout', label: msg('Remove background') },

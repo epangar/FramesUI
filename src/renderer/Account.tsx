@@ -3,8 +3,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { tr } from '../i18n.mjs'
 import { confirmDelete } from './Confirm'
 import type { AccountState } from './frames'
+import { message } from './message'
 
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 export function useAccount() {
   const [state, setState] = useState<AccountState | null>(null)

@@ -79,6 +79,7 @@ import { Mark3D } from '../Mark3D'
 import './flow.css'
 import { getLang, msg, num, tr, trn } from '../../i18n.mjs'
 import { FileButton } from '../FileButton'
+import { message } from '../message'
 
 type Status = 'running' | 'done' | 'error'
 // ms: tempo da última execução; cached: veio pronto de uma execução anterior.
@@ -199,8 +200,6 @@ const isNote = (def: NodeDef | undefined) => !!def?.virtual && !def.outputs.leng
 // "formato.codec" mostra só "codec"; "values.a" mostra "a".
 const label = (name: string) => LABELS[name] ? tr(LABELS[name]) : name.split('.').pop()!.replace(/_/g, ' ')
 
-// O Electron prefixa os erros do processo principal; o usuário só precisa da mensagem.
-const message = (err: unknown) => String(err instanceof Error ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 
 
 // Dentro de um nó: catálogo, mudança de campo e execução até ele. Estável: nós não redesenham quando o fluxo muda em outro lugar.
