@@ -2220,6 +2220,8 @@
   "Subgraph": "サブグラフ",
   "A subgraph that contained itself was left out.": "自分自身を含むサブグラフは除外されました。",
   "Open subgraph": "サブグラフを開く",
+  "Make a subgraph": "サブグラフにする",
+  "Unpack subgraph": "サブグラフを解除",
   "Open subgraph {0}": "サブグラフ {0} を開く",
   "set outside the subgraph": "外側で設定",
   "Where you are in the workflow": "ワークフロー内の現在位置",

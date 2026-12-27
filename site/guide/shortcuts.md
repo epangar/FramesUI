@@ -65,6 +65,7 @@ See [Node editor](./node-editor). Run, Open and Save work while a field has focu
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> / <kbd>Ctrl</kbd> + <kbd>X</kbd> | Copy or cut selected nodes. Selected text in a node keeps its normal copy and cut behavior. |
 | <kbd>Ctrl</kbd> + <kbd>V</kbd> / <kbd>Ctrl</kbd> + <kbd>D</kbd> | Paste nodes or duplicate the selection. |
 | <kbd>Ctrl</kbd> + <kbd>A</kbd> / <kbd>Ctrl</kbd> + <kbd>G</kbd> | Select all nodes or group the selected nodes. |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd> | Make a subgraph from the selected nodes. |
 | <kbd>Ctrl</kbd> + <kbd>B</kbd> / <kbd>Ctrl</kbd> + <kbd>M</kbd> | Toggle skip or mute for the selected nodes. |
 | <kbd>Alt</kbd> + <kbd>C</kbd> | Collapse or expand the selected nodes. |
 | <kbd>Delete</kbd> / <kbd>Backspace</kbd> | Delete the selected nodes or connections. |

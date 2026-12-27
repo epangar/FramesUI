@@ -2361,6 +2361,8 @@
   "Subgraph": "Подграф",
   "A subgraph that contained itself was left out.": "Подграф, содержавший сам себя, пропущен.",
   "Open subgraph": "Открыть подграф",
+  "Make a subgraph": "Создать подграф",
+  "Unpack subgraph": "Разобрать подграф",
   "Open subgraph {0}": "Открыть подграф {0}",
   "set outside the subgraph": "задано снаружи",
   "Where you are in the workflow": "Где вы в процессе",
