@@ -8,11 +8,10 @@ import { Readable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { checkpoints, nodeTexts, options, runGraph, txt2img } from './engine/client.mjs'
 import { addLoras, loraFit, loraShapes, lorasOf, loraTarget, MAX_LORAS, modelShapes, readTensors, triggerOf } from './engine/loras.mjs'
-import { checkModelFile, downloadModel, fileHash } from './engine/download.mjs'
-import { isLinkPage, LINK_FOLDERS, LINK_HOSTS, peekFile, folderOf, readLink } from './engine/link.mjs'
+import { checkModelFile, downloadModel } from './engine/download.mjs'
 import { speedometer } from './engine/speed.mjs'
 import { BATCH_TOOLS, fits, imageSize, isCut, MAX_FILE, MIN_FREE_GB, parseBatch, planItems, runBatch, scanFolder, StopBatch } from './engine/batch.mjs'
-import { extendGraph, extendSize, VIDEO_FPS, VIDEO_TEMPLATE, videoPrompt } from './engine/video.mjs'
+import { extendGraph, extendSize, VIDEO_TEMPLATE, videoPrompt } from './engine/video.mjs'
 import { beforeText, blowTexts, cameraText, CAMERA_DOWNLOAD, CAMERA_FILES, CAMERA_LABEL, cameraFits, cameraPrompt, canFilm, isBlow } from './engine/camera.mjs'
 import { canShoot, CINEMA_DOWNLOAD, CINEMA_FILES, CINEMA_LABEL, cinemaCaption, cinemaPrompt } from './engine/cinema.mjs'
 import { cleanPicture, CLOUD, imageBody, mediaType, videoBody } from './engine/cloud.mjs'
@@ -35,7 +34,7 @@ import { backdropPrompt, BACKDROPS, fillBlur } from './engine/backdrop.mjs'
 import { rangeOf, freeName, libraryPath } from './engine/library.mjs'
 import { letteringPrompt, MAX_LETTERING, MAX_TRIES, readPrompt, readSystem, readText, textScore } from './engine/lettering.mjs'
 import { CUTOUT_MODEL, CUTOUT_TEMPLATE, cutoutPrompt } from './engine/cutout.mjs'
-import { findPrompt, PICK_MODEL, PICK_SIZE, PICK_TOOL, pickPrompt as objectPrompt, subjectPrompt } from './engine/select.mjs'
+import { PICK_MODEL, PICK_SIZE, PICK_TOOL, pickPrompt as objectPrompt, subjectPrompt } from './engine/select.mjs'
 import { GAN_MODEL, GAN_TEMPLATE, ganPrompt, LIGHT_VRAM, MAX_PIXELS, UPSCALE_MODEL, UPSCALE_TEMPLATE, upscalePrompt, upscalerFor, gluePrompt, MAX_VIDEO_PIXELS, MAX_VIDEO_SECONDS, onVideo, videoParts, wholeVideo } from './engine/upscale.mjs'
 import { needsEnglish, readsChinese, readTranslation, TRANSLATE_ONLY, translateGraph, TRANSLATORS } from './engine/translate.mjs'
 import { brainsFor, chosenFile, pickBrain, EYE_MODELS, FILM_EYES, studioEyes, PROMPT_CHOICES, PROMPT_MODELS, promptModelNow, TEXT_CHOICES, TEXT_MODELS, textDownload } from './engine/textmodels.mjs'
@@ -49,7 +48,7 @@ import { getLang, inEnglish, LANGS, matchLang, num as shown, setLang, tr, trn } 
 import { mp4Info } from './engine/mp4.mjs'
 import { readSet, TEMPO_KEYS } from './engine/set.mjs'
 import { foreignStory, storyPrompt, storySystem, withStory } from './engine/filmchat.mjs'
-import { anyObject, bool, bytes, check, createActions, fromArgs, int, list, num, obj, oneOf, orNull, str } from './engine/actions.mjs'
+import { anyObject, bool, bytes, createActions, fromArgs, int, list, num, obj, oneOf, orNull, str } from './engine/actions.mjs'
 import { addGuide, anyPeople, canGuide, CONTROL_KINDS, CONTROL_STRENGTH, CONTROL_TEMPLATES, controlDownload, controlFiles, controlOf, controlSize, guideNodes, MIN_STRENGTH, peoplePrompt, READER_FILES } from './engine/control.mjs'
 import { MAX_REFS, REF_KINDS, referencePrompt } from './engine/reference.mjs'
 import { EXPAND_ANCHORS, EXPAND_FORMATS, expandPlan, expandPrompt } from './engine/expand.mjs'
@@ -62,8 +61,7 @@ import { isFight, lineSeconds, songAt, SPOKEN, STUDIO_KINDS, studioKind, studioO
 import { zipStore } from './engine/zip.mjs'
 import { GAN_FILE } from './engine/upscale.mjs'
 import { carryLight, LIGHT_FROM, LIGHT_NAMES, relightPrompt } from './engine/relight.mjs'
-import { BRAIN_INFO, brainGraph, EYES, looksForeign, makePlan, MAX_CHATS, MAX_MEMORY, MAX_PINS, MAX_RECENT, MAX_SEEN, MAX_STEPS, peekPlan, pickPrompt, pickSystem, readPick, readPlan, readReview, REPLY_LANGS, reviewPrompt, reviewSystem, toAction } from './engine/agent.mjs'
-import { isWikiUrl, lookup } from './engine/wiki.mjs'
+import { BRAIN_INFO, brainGraph, EYES, REPLY_LANGS } from './engine/agent.mjs'
 import { extraModelDirs, fileObjective } from './engine/models.mjs'
 import { frameOf, framePrompt, encodeGif, gifTiming, LOOP_FORMATS, LOOP_SIZES, loopPrompt, loopSize, videoSeconds } from './engine/animation.mjs'
 import { cutFilm, cutPrompt, cutsIn, editSeconds, hasMontage, measurePrompt, readFacts } from './engine/montage.mjs'
@@ -72,7 +70,8 @@ import os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { mcpHost } from './engine/mcphost.mjs'
 import { agentHost } from './engine/agenthost.mjs'
-import { makeBackup, readBackup, restoreBackup } from './engine/backup.mjs'
+import { backupHost } from './engine/backuphost.mjs'
+import { linkHost } from './engine/linkhost.mjs'
 import { restoreFiles } from './engine/recycle.mjs'
 import { linkIn, readModel, readRecipe, SCHEME } from './engine/recipe.mjs'
 
@@ -1473,85 +1472,20 @@ action(
   },
 )
 
-// Backup (backup.mjs): fazer e restaurar, um de cada vez, com o andamento em frames:backup-step.
-/** @type {AbortController | null} */
-let backingUp = null
-/** @template T @param {(job: { step: import('./engine/backup.mjs').Step, signal: AbortSignal }) => Promise<T>} work @returns {Promise<T | null>} null: a pessoa parou */
-async function backupJob(work) {
-  if (backingUp) throw new Error(tr('A backup is already running.'))
-  const job = (backingUp = new AbortController())
-  let told = 0
-  try {
-    return await work({
-      signal: job.signal,
-      step: (done, total) => {
-        if (done < total && Date.now() - told < 150) return
-        told = Date.now()
-        send('frames:backup-step', { done, total })
-      },
-    })
-  } catch (err) {
-    const e = /** @type {any} */ (err)
-    if (e?.stopped) return null
-    writeLog(`Backup: ${e?.message}`)
-    if (e?.needs !== undefined) throw new Error(tr('Not enough free space: {0} GB needed.', (e.needs / 1e9).toFixed(1)))
-    throw new Error(tr('The backup could not be finished: {0}', String(e?.message ?? e)))
-  } finally {
-    backingUp = null
-  }
-}
-/** Escolhe a pasta; nas provas, a de FRAMES_TEST_BACKUP. @param {string} title */
-async function backupFolder(title) {
-  if (process.env.FRAMES_TEST_BACKUP) return process.env.FRAMES_TEST_BACKUP
-  const pick = await dialog.showOpenDialog(/** @type {BrowserWindow} */ (win), { title, properties: ['openDirectory', 'createDirectory'] })
-  return pick.canceled ? null : pick.filePaths[0] ?? null
-}
-action('frames:backup-make', { name: 'backup.make', description: 'Copy the history, chats, carousels, films and settings to a folder the person chooses.', risk: 'create', ui: true, input: obj() }, async () => {
-  const folder = await backupFolder(tr('Choose where to put the backup'))
-  if (!folder) return null
-  // Dentro da pasta de dados, o backup iria embora junto com ela.
-  const inside = path.relative(data, folder)
-  if (!inside.startsWith('..') && !path.isAbsolute(inside)) throw new Error(tr('Choose a folder outside the FramesUI data folder.'))
-  const now = new Date()
-  const two = (/** @type {number} */ n) => String(n).padStart(2, '0')
-  const name = `FramesUI backup ${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())} ${two(now.getHours())}-${two(now.getMinutes())}`
-  let to = path.join(folder, name)
-  for (let n = 2; existsSync(to); n++) to = path.join(folder, `${name} (${n})`)
-  const made = await backupJob(job => makeBackup({ data, to, version: app.getVersion(), ...job }))
-  if (made) backupMade = made.folder
-  return made
-})
-/** O último backup feito, para o Abrir pasta. @type {string | null} */
-let backupMade = null
-action('frames:backup-open', { name: 'backup.open', description: 'Open the folder of the backup just made.', risk: 'read', ui: true, input: obj() }, async () => {
-  if (backupMade) await shell.openPath(backupMade)
-})
-// A pasta escolhida fica aqui: a tela confirma o que há nela, mas nunca manda um caminho.
-/** @type {string | null} */
-let backupPicked = null
-action('frames:backup-pick', { name: 'backup.pick', description: 'Choose a backup folder and say what is in it.', risk: 'read', ui: true, input: obj() }, async () => {
-  const folder = await backupFolder(tr('Choose the backup folder'))
-  if (!folder) return null
-  const found = readBackup(folder)
-  if (!found) throw new Error(tr('This folder is not a FramesUI backup. Choose the folder whose name starts with "FramesUI backup".'))
-  backupPicked = folder
-  return found
-})
-action('frames:backup-restore', { name: 'backup.restore', description: 'Add what is in the chosen backup to this computer, without replacing anything.', risk: 'system', ui: true, input: obj() }, async () => {
-  const from = backupPicked
-  if (!from) throw new Error(tr('Invalid request.'))
-  const r = await backupJob(job => restoreBackup({ data, from, maxChats: MAX_CHATS, maxMemory: MAX_MEMORY, maxElements: MAX_ELEMENTS, ...job }))
-  if (!r) return null
-  const before = readSettings().lang
-  writeSettings(parseSettings(JSON.stringify({ ...readSettings(), ...r.settings }), LANGS))
-  if (readSettings().lang !== before) {
-    applyLang(readSettings().lang)
+// Backup (src/engine/backuphost.mjs).
+backupHost({
+  data,
+  getWin: () => win,
+  writeLog,
+  send,
+  readSettings,
+  writeSettings,
+  onLang: setting => {
+    applyLang(setting)
     templates = undefined // vêm do motor em cada idioma
-  }
-  writeLog(`Backup: restored ${r.results} results, ${r.chats} chats and ${r.documents} documents.`)
-  return { results: r.results, chats: r.chats, documents: r.documents, lang: getLang(), setting: readSettings().lang }
+  },
+  action,
 })
-action('frames:backup-stop', { name: 'backup.stop', description: 'Stop the backup or the restore that is running.', risk: 'create', ui: true, input: obj() }, () => backingUp?.abort())
 
 // Cancela só aquele pedido das abas Imagem e Vídeo, pelo id (rodando ou ainda na fila). O /interrupt do motor pararia tudo.
 const runInput = obj({ run: str(40) }, ['run'])
@@ -2158,89 +2092,22 @@ action('frames:flow-download', { name: 'flow.download', description: 'Download t
   }
 })
 
-// Modelo por link (Hugging Face e Civitai): primeiro o que há na página, depois o download para a pasta certa (src/engine/link.mjs).
-// FRAMES_TEST_LINKS põe um servidor local no lugar dos dois sites, só nas provas.
-const linkTest = process.env.FRAMES_TEST_LINKS
-const linkOpts = linkTest ? { hf: `${linkTest}/hf`, civitai: `${linkTest}/civitai` } : {}
-const LINK_KEEP_MS = 10 * 60_000
-/** Páginas lidas há pouco: escolher outro arquivo e baixar não leem o site de novo. @type {Map<string, { at: number, info: import('./engine/link.mjs').LinkInfo }>} */
-const linksRead = new Map()
-/** @param {string} link */
-async function linkInfo(link) {
-  const old = linksRead.get(link)
-  if (old && Date.now() - old.at < LINK_KEEP_MS) return old.info
-  const info = await readLink(link, linkOpts)
-  if (linksRead.size > 20) linksRead.clear()
-  linksRead.set(link, { at: Date.now(), info })
-  return info
-}
-/**
- * Onde o arquivo vai parar: já está no PC, ou o nome livre (outro arquivo com o mesmo nome não é trocado nem confundido com este).
- * Mesmo nome e tamanho ainda pode ser outro treino, de qualquer tamanho: quem decide é o sha256 do site.
- * @param {import('./engine/link.mjs').LinkFile} f @param {string} folder
- */
-async function linkPlace(f, folder) {
-  const stem = f.name.replace(/\.safetensors$/i, '')
-  for (let n = 1; ; n++) {
-    const name = n === 1 ? f.name : `${stem}-${n}.safetensors`
-    const found = modelDirs(folder).map(d => path.join(d.dir, name)).find(p => existsSync(p))
-    if (!found) return { name, installed: false }
-    const size = statSync(found).size
-    if (!f.size || (size === f.size && (!f.sha256 || (await fileHash(found)) === f.sha256))) return { name, installed: true }
-  }
-}
-/** @param {import('./engine/link.mjs').LinkFile} f @param {string} [asked] */
-async function linkFile(f, asked) {
-  const { locked, keys } = await peekFile(f.url)
-  const folder = asked || (keys && folderOf(keys)) || f.hint
-  return { id: f.id, size: f.size, locked, folder, ...(folder ? await linkPlace(f, folder) : { name: f.name, installed: false }) }
-}
-const linkFields = { link: { ...str(1000), description: 'A model page or file on Hugging Face or Civitai.' }, pick: { ...str(600), description: 'id of a file, when the link has several.' }, folder: { ...oneOf(LINK_FOLDERS), description: 'Model folder; without it, the one the file itself says.' } }
-
-action('frames:link', { name: 'models.link', description: 'What a Hugging Face or Civitai link has, without downloading: files with size, maker, license, which model it was made for, activation words and the folder of the chosen file.', risk: 'read', args: ['...'], input: obj(linkFields, ['link']) }, async ({ link, pick, folder }) => {
-  const info = await linkInfo(String(link).trim())
-  const f = info.files.find(x => x.id === (pick || info.pick))
-  if (pick && !f) throw new Error(tr('That file is not at this link.'))
-  // O endereço de baixar fica aqui: quem pede o download manda só o link e o arquivo.
-  const { files, ...rest } = info
-  return { ...rest, base: f?.base ?? info.base, words: f?.words ?? info.words, files: files.map(({ id, label, size }) => ({ id, label, size })), file: f ? await linkFile(f, folder) : null }
-})
-
-action('frames:link-download', { name: 'models.link-download', description: 'Download a model file from a Hugging Face or Civitai link to its folder. Progress comes as download events.', risk: 'download', args: ['...'], input: obj(linkFields, ['link']) }, async ({ link, pick, folder }) => {
-  const info = await linkInfo(String(link).trim())
-  const f = info.files.find(x => x.id === (pick || info.pick))
-  if (!f) throw new Error(tr('Choose which file to download.'))
-  const at = await linkFile(f, folder)
-  if (at.locked) throw new Error(tr('{0} only gives this file to people signed in to its site. Download it in your browser and put it in the models folder.', info.site))
-  if (!at.folder) throw new Error(tr('Choose the type of this file.'))
-  if (at.installed) return { name: at.name, folder: at.folder, installed: true }
-  const key = path.join(at.folder, at.name)
-  const template = `link:${at.folder}/${at.name}`
-  if (downloads.has(template) || fileJobs.has(key)) throw new Error(tr('This file is already being downloaded.'))
-  const ctrl = new AbortController()
-  downloads.set(template, ctrl)
-  const meter = speedometer(pace => send('frames:download', { template, file: at.name, index: 1, count: 1, ...pace }))
-  try {
-    const job = awake(() => downloadModel({ name: at.name, url: f.url, directory: at.folder ?? '' }, path.join(data, 'models'), { hosts: linkTest ? [...LINK_HOSTS, '127.0.0.1'] : LINK_HOSTS, sha256: f.sha256, signal: ctrl.signal, onProgress: meter.onProgress }))
-    fileJobs.set(key, job)
-    await job
-    writeLog(`Model from ${info.site}: ${at.folder}/${at.name}`)
+// Modelo por link (src/engine/linkhost.mjs).
+linkHost({
+  data,
+  writeLog,
+  send,
+  downloads,
+  fileJobs,
+  awake,
+  modelDirs,
+  onNewModel: async () => {
     // Arquivo novo: o catálogo e as listas do motor são lidos de novo (com o motor dormindo, quando ele ligar).
     catalog = undefined
     const ready = engine && booting ? await booting.catch(() => null) : null
     if (ready && engine) Object.assign(ready, { models: await imageCheckpoints(engine.url), loras: await options(engine.url, 'LoraLoader', 'lora_name') })
-    send('frames:download', { template, done: true })
-    return { name: at.name, folder: at.folder, installed: true }
-  } catch (err) {
-    const error = ctrl.signal.aborted ? tr('Download canceled. Click Download to continue where it stopped.') : /** @type {Error} */ (err).message
-    send('frames:download', { template, error })
-    if (ctrl.signal.aborted) return { name: at.name, folder: at.folder, installed: false }
-    throw new Error(error)
-  } finally {
-    meter.stop()
-    fileJobs.delete(key)
-    downloads.delete(template)
-  }
+  },
+  action,
 })
 
 // O texto da licença e o dos créditos vão com o app (extraResources) e abrem no programa de texto do PC; sem programa para isso, a página deles.
@@ -2249,11 +2116,6 @@ action('frames:legal', { name: 'app.legal', description: 'Open the license of th
   const [source, packed] = LEGAL[/** @type {keyof typeof LEGAL} */ (which)]
   const failed = await shell.openPath(app.isPackaged ? path.join(process.resourcesPath, packed) : path.join(app.getAppPath(), source))
   if (failed) await shell.openExternal(`https://github.com/joshsegatt/FramesUI/blob/main/${source}`)
-})
-
-action('frames:link-open', { name: 'models.link-open', description: 'Open a model page in the browser.', risk: 'read', ui: true, args: ['url'], input: obj({ url: str(500) }, ['url']) }, async ({ url }) => {
-  if (!isLinkPage(url)) throw new Error(tr('Invalid request.'))
-  await shell.openExternal(String(url))
 })
 
 // Vídeo: Wan 2.2 5B, montado a partir do fluxo pronto que vem com o motor.
@@ -3152,7 +3014,7 @@ function redoOf(input, tool) {
 }
 /** A imagem que a ferramenta recebe, já na pasta de entrada, e o tamanho dela. @param {any} input @param {Entry | null} old @param {string} prefix */
 async function kleinSource(input, old, prefix) {
-  const info = await requireKlein(tr('Download FLUX.2 Klein first: it is the model that expands and relights.'))
+  await requireKlein(tr('Download FLUX.2 Klein first: it is the model that expands and relights.'))
   if (old?.startImage && old.startSize) return { image: old.startImage, size: old.startSize, title: old.prompt, parent: old.parent }
   const source = toolSource(input)
   const size = /** @type {[number, number]} */ (source.entry ? [source.entry.width, source.entry.height] : [Number(input?.width), Number(input?.height)])
@@ -3324,7 +3186,7 @@ createAction(
     ),
   },
   async (input, { job: { run, english } }) => {
-  const info = await requireKlein(tr('Download FLUX.2 Klein first: it is the model that follows the references.'))
+  await requireKlein(tr('Download FLUX.2 Klein first: it is the model that follows the references.'))
   const prompt = String(input?.prompt ?? '').trim().slice(0, 5000)
   if (!prompt) throw new Error(tr('Write what you want to generate.'))
   const given = Array.isArray(input?.refs) ? input.refs.slice(0, MAX_REFS) : []

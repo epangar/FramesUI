@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { ActionError, bool, bytes, check, createActions, fromArgs, int, list, obj, oneOf, orNull, policy, str } from '../src/engine/actions.mjs'
 
@@ -99,9 +99,15 @@ test('registro: ação só da janela não sai para agentes', async () => {
   await assert.rejects(actions.call('flow.open', {}, { origin: 'mcp', confirm: () => true }), (/** @type {ActionError} */ err) => err.code === 'denied')
 })
 
+/** O processo principal: main.mjs e as partes dele em src/engine/*host.mjs, que registram ações com o mesmo action(). */
+const mainSide = () => {
+  const engine = new URL('../src/engine/', import.meta.url)
+  const hosts = readdirSync(engine).filter(f => f.endsWith('host.mjs')).map(f => new URL(f, engine))
+  return [new URL('../src/main.mjs', import.meta.url), ...hosts].map(f => readFileSync(f, 'utf8')).join('\n')
+}
+
 test('todo canal da interface passa pelo registro de ações', () => {
-  // O lado do app do MCP (mcphost.mjs) e o do Agente (agenthost.mjs) registram as ações deles com o mesmo action() do main.
-  const main = ['../src/main.mjs', '../src/engine/mcphost.mjs', '../src/engine/agenthost.mjs'].map(p => readFileSync(new URL(p, import.meta.url), 'utf8')).join('\n')
+  const main = mainSide()
   const preload = readFileSync(new URL('../src/preload.cjs', import.meta.url), 'utf8')
   const used = new Set([...preload.matchAll(/(?:invoke|call)\('(frames:[\w-]+)'/g)].map(m => m[1]))
   assert.ok(used.size > 40, `canais lidos do preload: ${used.size}`)
@@ -118,7 +124,7 @@ test('todo canal da interface passa pelo registro de ações', () => {
 })
 
 test('ação com mais de um argumento não passa pela ponte de um argumento só (call)', () => {
-  const main = readFileSync(new URL('../src/main.mjs', import.meta.url), 'utf8')
+  const main = mainSide()
   const preload = readFileSync(new URL('../src/preload.cjs', import.meta.url), 'utf8')
   const single = new Set([...preload.matchAll(/call\('(frames:[\w-]+)'/g)].map(m => m[1]))
   const many = [...main.matchAll(/^\s*action\(\s*'(frames:[\w-]+)',\s*\{[^\n]*?args: \[([^\]]*)\]/gm)].filter(m => m[2].split(',').length > 1).map(m => m[1])
@@ -127,7 +133,7 @@ test('ação com mais de um argumento não passa pela ponte de um argumento só 
 })
 
 test('modelo pago só pela janela: nenhuma ação cloud.* chega a agente de fora', () => {
-  const main = readFileSync(new URL('../src/main.mjs', import.meta.url), 'utf8')
+  const main = mainSide()
   const defs = [...main.matchAll(/name: 'cloud\.[^\n]*/g)].map(m => m[0])
   assert.ok(defs.length >= 9)
   for (const d of defs) assert.match(d, /ui: true/)
@@ -136,7 +142,7 @@ test('modelo pago só pela janela: nenhuma ação cloud.* chega a agente de fora
 test('a tela manda um objeto só para ações que leem o objeto inteiro (args "..."), não para as que leem um campo', () => {
   // O Carrossel mandava { doc } e { id } para ações com args ['doc'] e ['id']: o documento chegava dentro de outro e nunca era
   // salvo, sem erro na tela. A ponte (call) passa um argumento só; a ação com um nome de campo o lê como o próprio valor.
-  const main = readFileSync(new URL('../src/main.mjs', import.meta.url), 'utf8')
+  const main = mainSide()
   const preload = readFileSync(new URL('../src/preload.cjs', import.meta.url), 'utf8')
   const types = readFileSync(new URL('../src/renderer/frames.d.ts', import.meta.url), 'utf8')
   const channelOf = new Map([...preload.matchAll(/^\s*(\w+): call\('(frames:[\w-]+)'\)/gm)].map(m => [m[1], m[2]]))
